@@ -26,7 +26,6 @@ class GatekeeperMiddlewareTest extends TestCase
             'module_id' => $this->testModuleId,
             'name' => 'Gatekeeper Test Module',
             'frontend_type' => 'iframe',
-            'url' => '/modules/test/index.html',
             'remote_entry_url' => '/modules/test/index.html',
             'secret_key_encrypted' => $this->rawSecretKey,
             'secret_key_preview' => 'mos_test...cdef',

@@ -1,0 +1,13 @@
+{
+  "module_id": "starter-listener",
+  "name": "Starter Listener (Sandboxed Iframe)",
+  "version": "2.0.0",
+  "frontend_type": "iframe",
+  "remote_entry_url": "/modules/starter-listener/index.html",
+  "requires_auth": false,
+  "events": {
+    "emits": [],
+    "subscribes": ["STARTER_MESSAGE_SENT"]
+  },
+  "description": "Zero-framework sandboxed listener demonstrating Anti-Mesh event consumption without innerHTML or direct coupling."
+}

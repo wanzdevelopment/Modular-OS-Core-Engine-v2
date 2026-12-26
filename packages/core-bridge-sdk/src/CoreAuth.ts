@@ -1,9 +1,9 @@
 /**
- * CoreAuth: Quản lý định danh và xác thực CAMS (Core Account Management System)
+ * CoreAuth: Client-side CAMS identity helper (never holds HMAC secrets).
  */
 
 export interface UserProfile {
-    id: number;
+    id: number | string;
     email: string;
     displayName: string;
     avatar?: string;
@@ -14,9 +14,6 @@ export class CoreAuth {
     private static TOKEN_KEY = 'modular_os_cams_token';
     private static USER_KEY = 'modular_os_cams_user';
 
-    /**
-     * Lấy JWT token hiện tại từ Storage
-     */
     public static getToken(): string | null {
         if (typeof window !== 'undefined' && window.localStorage) {
             return localStorage.getItem(this.TOKEN_KEY);
@@ -24,20 +21,13 @@ export class CoreAuth {
         return null;
     }
 
-    /**
-     * Lưu JWT Token vào Storage
-     */
     public static setToken(token: string): void {
         if (typeof window !== 'undefined' && window.localStorage) {
             localStorage.setItem(this.TOKEN_KEY, token);
-            // Phát sự kiện đồng bộ token cho các module khác trong cùng shell
             window.dispatchEvent(new CustomEvent('MODULAR_OS_AUTH_CHANGED', { detail: { token } }));
         }
     }
 
-    /**
-     * Xóa token (Đăng xuất)
-     */
     public static clearToken(): void {
         if (typeof window !== 'undefined' && window.localStorage) {
             localStorage.removeItem(this.TOKEN_KEY);
@@ -46,9 +36,6 @@ export class CoreAuth {
         }
     }
 
-    /**
-     * Lấy thông tin User hiện tại bằng cách giải mã Payload JWT Token
-     */
     public static getUser(): UserProfile | null {
         const token = this.getToken();
         if (!token) return null;
@@ -59,12 +46,12 @@ export class CoreAuth {
                 this.clearToken();
                 return null;
             }
-            const base64Url = parts[1];
-            const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+            const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
             const jsonPayload = decodeURIComponent(
-                atob(base64)
+                atob(padded)
                     .split('')
-                    .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+                    .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
                     .join('')
             );
             const decoded = JSON.parse(jsonPayload);
@@ -73,43 +60,35 @@ export class CoreAuth {
                 return null;
             }
             return {
-                id: decoded.sub || decoded.user_id,
+                id: decoded.sub ?? decoded.user_id,
                 email: decoded.email,
                 displayName: decoded.display_name,
                 avatar: decoded.avatar,
-                globalRole: decoded.global_role || 'user'
+                globalRole: decoded.global_role || decoded.role || 'user',
             };
-        } catch (e) {
-            console.error('Không thể giải mã JWT Token:', e);
+        } catch {
             return null;
         }
     }
 
-    /**
-     * Yêu cầu Host Shell hiển thị Global Login Modal
-     * Hỗ trợ cả Iframe (thông qua window.parent.postMessage) và Module Federation (CustomEvent)
-     */
     public static requireLogin(redirectUrl?: string): void {
         if (typeof window === 'undefined') return;
 
         const eventDetail = {
             action: 'OPEN_LOGIN_MODAL',
             redirectUrl: redirectUrl || window.location.href,
-            timestamp: Date.now()
+            timestamp: Date.now(),
         };
 
-        // 1. Nếu đang chạy trong Iframe
         if (window.parent && window.parent !== window) {
-            window.parent.postMessage({ type: 'MODULAR_OS_REQUIRE_LOGIN', payload: eventDetail }, '*');
+            // Opaque sandboxed iframes have origin "null" and must post with '*'; parent validates event.source.
+            const targetOrigin = window.location.origin !== 'null' ? window.location.origin : '*';
+            window.parent.postMessage({ type: 'MODULAR_OS_REQUIRE_LOGIN', payload: eventDetail }, targetOrigin);
         }
 
-        // 2. Nếu đang chạy trực tiếp trong Host Shell (Module Federation / Web Component)
         window.dispatchEvent(new CustomEvent('MODULAR_OS_REQUIRE_LOGIN', { detail: eventDetail }));
     }
 
-    /**
-     * Cập nhật thông tin Profile người dùng lên Core CAMS API
-     */
     public static async updateProfile(
         data: { displayName?: string; avatar?: string },
         gatewayUrl: string = '/api/core'
@@ -120,13 +99,13 @@ export class CoreAuth {
             return false;
         }
 
-        const response = await fetch(`${gatewayUrl}/extensions/cams/profile/update`, {
+        const response = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/extensions/cams/profile/update`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
+                Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify(data)
+            body: JSON.stringify(data),
         });
 
         if (!response.ok) {
@@ -136,4 +115,3 @@ export class CoreAuth {
         return true;
     }
 }
-

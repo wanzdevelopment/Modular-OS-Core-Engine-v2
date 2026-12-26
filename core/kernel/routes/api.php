@@ -1,38 +1,30 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\ModuleRegistryController;
-use App\Http\Controllers\EventBusController;
 use App\Http\Controllers\CoreAdminController;
+use App\Http\Controllers\EventBusController;
+use App\Http\Controllers\ModuleRegistryController;
 use App\Http\Middleware\GatekeeperMiddleware;
+use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
-| Modular-OS Microkernel API Routes
+| Modular-OS v2 Microkernel API Routes
 |--------------------------------------------------------------------------
-| Toàn bộ API của lõi hệ thống được định nghĩa tại đây.
-| Tuyệt đối không chứa logic của Module con (Sản phẩm, Đơn hàng, Bài viết...).
+| Real-time SSE streaming (/api/core/events/stream) is served by core/realtime-gateway.
 */
 
-// 1. HEALTH CHECK & METRICS (Công khai)
+// 1. HEALTH CHECK & BOOTSTRAP DISCOVERY (Public)
 Route::get('/health', [ModuleRegistryController::class, 'health']);
-
-// 2. DISCOVERY SERVICE: Dành cho React Host Shell lấy danh sách modules
+Route::get('/bootstrap', [ModuleRegistryController::class, 'bootstrap']);
 Route::get('/modules', [ModuleRegistryController::class, 'index']);
 
-// 3. ZERO-TRUST EVENT BUS GATEWAY & REALTIME MULTI-CLIENT STREAM
-// Kênh nạp sự kiện (yêu cầu GatekeeperMiddleware: X-Module-ID + HMAC Signature)
+// 2. ZERO-TRUST M2M EVENT BUS GATEWAY (HMAC + Timestamp + Nonce)
 Route::middleware([GatekeeperMiddleware::class])->group(function () {
     Route::post('/event-bus/publish', [EventBusController::class, 'publish']);
 });
 
-// Kênh phân phối sự kiện thời gian thực đa máy khách (Server-Sent Events)
-Route::middleware(['cams.auth'])->get('/events/stream', [EventBusController::class, 'stream']);
-
-// 4. CORE ADMIN ENDPOINTS (Bắt buộc xác thực CAMS JWT + quyền super_admin)
-// Phục vụ giao diện Quản lý Module, Extensions và Giám sát Health / Event Bus (/admin/registry)
+// 3. CORE ADMIN ENDPOINTS (CAMS JWT + super_admin RBAC)
 Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(function () {
-    // Quản lý Modules (Full CRUD + Toggles + Secret Rotation)
     Route::get('/modules', [CoreAdminController::class, 'listModules']);
     Route::post('/modules', [CoreAdminController::class, 'storeModule']);
     Route::put('/modules/{id}', [CoreAdminController::class, 'updateModule']);
@@ -42,12 +34,10 @@ Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(fun
     Route::put('/modules/{id}/unset-home', [CoreAdminController::class, 'unsetDefaultHome']);
     Route::post('/modules/{id}/rotate-secret', [CoreAdminController::class, 'rotateSecret']);
 
-    // Quản lý Extensions (Full CRUD + Toggles)
     Route::get('/extensions', [CoreAdminController::class, 'listExtensions']);
     Route::post('/extensions', [CoreAdminController::class, 'storeExtension']);
     Route::put('/extensions/{id}/toggle', [CoreAdminController::class, 'toggleExtension']);
     Route::delete('/extensions/{id}', [CoreAdminController::class, 'deleteExtension']);
 
-    // Giám sát Event Bus Logs
     Route::get('/event-bus/logs', [CoreAdminController::class, 'getEventLogs']);
 });

@@ -1,0 +1,14 @@
+{
+  "module_id": "starter-emitter",
+  "name": "Starter Emitter (BFF + HMAC)",
+  "version": "2.0.0",
+  "frontend_type": "iframe",
+  "remote_entry_url": "/modules/starter-emitter/index.html",
+  "api_prefix": "/api/modules/starter-emitter",
+  "requires_auth": false,
+  "events": {
+    "emits": ["STARTER_MESSAGE_SENT"],
+    "subscribes": []
+  },
+  "description": "Demo emitter module: browser posts to its own BFF, BFF signs with HMAC+Nonce and publishes to Core Gateway."
+}

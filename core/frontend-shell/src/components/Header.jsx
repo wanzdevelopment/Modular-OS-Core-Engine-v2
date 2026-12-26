@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { CoreAuth } from '@modular-os/bridge';
 import { api } from '../api/apiClient';
-import { NotificationBell } from '../../../extensions/notification-center/frontend/NotificationBell.jsx';
+import { ExtensionSlot } from '../core/ExtensionSlot';
 import { Box, Sliders, LogIn, LogOut, User, LayoutGrid, ExternalLink } from 'lucide-react';
 
 /**
@@ -133,8 +133,8 @@ export function Header() {
 
         {/* Right Corner: Notification Center & User Auth Profile */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          {/* Extension: Notification Center Hook */}
-          <NotificationBell />
+          {/* Dynamic Extension Slot: header-right */}
+          <ExtensionSlot slot="header-right" />
 
           <div style={{ width: '1px', height: '20px', background: 'rgba(255, 255, 255, 0.1)' }} />
 

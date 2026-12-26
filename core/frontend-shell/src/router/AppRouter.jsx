@@ -1,12 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Routes, Route, useParams, Navigate, Link } from 'react-router-dom';
-import { CoreBridge } from '@modular-os/bridge';
 import { PortalHome } from '../pages/PortalHome';
 import { AdminDashboard } from '../pages/AdminDashboard';
 import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { DelegatedModuleLayout } from '../layouts/DelegatedModuleLayout';
-import { api } from '../api/apiClient';
+import { useBootstrap } from '../core/BootstrapContext';
 import { Loader2, ArrowLeft } from 'lucide-react';
 
 /**
@@ -120,42 +119,7 @@ function ModuleRouteWrapper({ modules }) {
  * AppRouter: Phân định ranh giới tuyệt đối giữa End-User View và Admin View
  */
 export function AppRouter() {
-  const [modules, setModules] = useState([]);
-  const [defaultHomeModule, setDefaultHomeModule] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  const fetchModules = async () => {
-    try {
-      const data = await api.get('/modules');
-      const activeMods = data.modules || [];
-      setModules(activeMods);
-
-      // Tìm module được chỉ định làm Trang chủ mặc định (is_default_home === true)
-      const homeMod = activeMods.find((m) => Boolean(m.is_default_home)) || null;
-      setDefaultHomeModule(homeMod);
-    } catch (error) {
-      console.error('[AppRouter] Không thể lấy danh sách module từ Core:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchModules();
-
-    // Lắng nghe sự kiện đổi trạng thái module hoặc đổi Home từ Admin qua Event Bus
-    const unsubStatus = CoreBridge.on('MODULE_STATUS_CHANGED', () => fetchModules());
-    const unsubHome = CoreBridge.on('MODULE_HOME_CHANGED', () => fetchModules());
-    const unsubReg = CoreBridge.on('MODULE_REGISTERED', () => fetchModules());
-    const unsubDel = CoreBridge.on('MODULE_DELETED', () => fetchModules());
-
-    return () => {
-      unsubStatus();
-      unsubHome();
-      unsubReg();
-      unsubDel();
-    };
-  }, []);
+  const { modules, defaultHomeModule, isLoading, refresh: fetchModules } = useBootstrap();
 
   if (isLoading) {
     return (

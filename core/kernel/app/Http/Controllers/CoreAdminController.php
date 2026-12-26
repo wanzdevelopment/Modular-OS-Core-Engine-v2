@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\CheckExtensionActiveMiddleware;
 use App\Models\ExtensionRegistry;
 use App\Models\ModuleRegistry;
 use App\Services\EventBusService;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -135,12 +137,9 @@ class CoreAdminController extends Controller
             'module_id' => $validated['module_id'],
             'name' => $validated['name'],
             'frontend_type' => $validated['frontend_type'] ?? 'iframe',
-            'url' => $url,
             'remote_entry_url' => $url,
             'secret_key_encrypted' => $plainSecret,
             'secret_key_preview' => $this->makeSecretPreview($plainSecret),
-            'secret_key' => null,
-            'secret_key_hash' => null,
             'requires_auth' => $validated['requires_auth'] ?? false,
             'is_active' => $validated['is_active'] ?? true,
             'is_default_home' => $validated['is_default_home'] ?? false,
@@ -190,13 +189,9 @@ class CoreAdminController extends Controller
         }
 
         if (!empty($validated['remote_entry_url'])) {
-            $url = trim((string) $validated['remote_entry_url']);
-            $updates['remote_entry_url'] = $url;
-            $updates['url'] = $url;
+            $updates['remote_entry_url'] = trim((string) $validated['remote_entry_url']);
         } elseif (!empty($validated['url'])) {
-            $url = trim((string) $validated['url']);
-            $updates['url'] = $url;
-            $updates['remote_entry_url'] = $url;
+            $updates['remote_entry_url'] = trim((string) $validated['url']);
         }
 
         $issuedSecret = null;
@@ -204,8 +199,6 @@ class CoreAdminController extends Controller
             $issuedSecret = (string) $validated['secret_key'];
             $updates['secret_key_encrypted'] = $issuedSecret;
             $updates['secret_key_preview'] = $this->makeSecretPreview($issuedSecret);
-            $updates['secret_key'] = null;
-            $updates['secret_key_hash'] = null;
         }
 
         $module->update($updates);
@@ -239,8 +232,6 @@ class CoreAdminController extends Controller
 
         $module->secret_key_encrypted = $newSecret;
         $module->secret_key_preview = $this->makeSecretPreview($newSecret);
-        $module->secret_key = null;
-        $module->secret_key_hash = null;
         $module->save();
 
         $this->eventBus->publish(
@@ -418,6 +409,7 @@ class CoreAdminController extends Controller
         $extension = ExtensionRegistry::findOrFail($id);
         $extension->is_active = !$extension->is_active;
         $extension->save();
+        Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $extension->identifier);
 
         $this->eventBus->publish(
             'EXTENSION_STATUS_CHANGED',
@@ -442,6 +434,7 @@ class CoreAdminController extends Controller
     {
         $extension = ExtensionRegistry::findOrFail($id);
         $name = $extension->name;
+        Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $extension->identifier);
         $extension->delete();
 
         return response()->json([

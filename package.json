@@ -1,29 +1,27 @@
 {
   "name": "modular-os-monorepo",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "description": "Modular-OS v2: Plug-and-Play Microkernel & Micro-Frontend Website Engine",
   "private": true,
   "workspaces": [
     "core/frontend-shell",
+    "core/realtime-gateway",
     "packages/*",
-    "modules/*/frontend",
-    "modules/*/backend",
-    "modules/*"
+    "modules/starter-emitter/frontend"
   ],
   "scripts": {
     "build:sdk": "npm run build --workspace=@modular-os/bridge",
     "build:shell": "npm run build --workspace=@modular-os/frontend-shell",
-    "build:modules": "npm run build --workspace=@modules/helloworld-frontend",
+    "build:modules": "npm run build --workspace=@modules/starter-emitter-frontend",
     "build:all": "npm run build:sdk && npm run build:shell && npm run build:modules",
     "dev:sdk": "npm run dev --workspace=@modular-os/bridge",
     "dev:shell": "npm run dev --workspace=@modular-os/frontend-shell",
-    "dev:modules": "npm run dev --workspace=@modules/helloworld-frontend",
-    "dev:all": "concurrently -n \"DOCKER,SDK,SHELL\" -c \"magenta,cyan,yellow\" \"docker compose up\" \"npm run dev:sdk\" \"npm run dev:shell\"",
+    "dev:modules": "npm run dev --workspace=@modules/starter-emitter-frontend",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f",
     "lint": "npm run lint --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspace=@modular-os/bridge && npm run test --workspace=@modular-os/realtime-gateway"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
@@ -34,8 +32,7 @@
     "micro-frontend",
     "zero-trust",
     "anti-mesh",
-    "event-bus",
-    "vite-federation"
+    "event-bus"
   ],
   "author": "Principal Architect <architect@modular-os.internal>",
   "license": "MIT"

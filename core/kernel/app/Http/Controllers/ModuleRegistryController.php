@@ -2,46 +2,68 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
+use App\Models\ExtensionRegistry;
 use App\Models\ModuleRegistry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 
 /**
- * ModuleRegistryController: Cung cấp danh sách Module cho Host Shell & Health Check
+ * ModuleRegistryController: Public discovery, bootstrap payload, and health checks.
  */
 class ModuleRegistryController extends Controller
 {
+    private const PUBLIC_MODULE_FIELDS = [
+        'id',
+        'module_id',
+        'name',
+        'frontend_type',
+        'remote_entry_url',
+        'is_active',
+        'is_default_home',
+        'requires_auth',
+    ];
+
     /**
      * GET /api/modules
-     * Trả về danh sách các module đang active cho React Host Shell dựng AppRouter
      */
     public function index()
     {
         $modules = ModuleRegistry::active()
-            ->select([
-                'id',
-                'module_id',
-                'name',
-                'frontend_type',
-                'remote_entry_url',
-                'is_active',
-                'is_default_home',
-                'requires_auth',
-            ])
+            ->select(self::PUBLIC_MODULE_FIELDS)
             ->get();
 
         return response()->json([
             'success' => true,
             'modules' => $modules,
-            'default_home' => $modules->firstWhere('is_default_home', true)
+            'default_home' => $modules->firstWhere('is_default_home', true),
+        ]);
+    }
+
+    /**
+     * GET /api/bootstrap
+     * Single boot call for Host Shell: active modules, default home, and active extensions.
+     */
+    public function bootstrap()
+    {
+        $modules = ModuleRegistry::active()
+            ->select(self::PUBLIC_MODULE_FIELDS)
+            ->get();
+
+        $extensions = ExtensionRegistry::active()
+            ->select(['id', 'identifier', 'name', 'is_active'])
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'modules' => $modules,
+            'default_home' => $modules->firstWhere('is_default_home', true),
+            'extensions' => $extensions,
         ]);
     }
 
     /**
      * GET /api/health
-     * Kiểm tra trạng thái hoạt động của các thành phần Microkernel (MySQL, Redis)
      */
     public function health()
     {
@@ -73,8 +95,7 @@ class ModuleRegistryController extends Controller
 
         return response()->json([
             'status' => $isOk ? 'ok' : 'degraded',
-            'checks' => $status
+            'checks' => $status,
         ], $isOk ? 200 : 503);
     }
 }
-

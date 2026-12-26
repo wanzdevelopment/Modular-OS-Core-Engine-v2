@@ -1,0 +1,11 @@
+{
+  "name": "@modular-os/realtime-gateway",
+  "version": "2.0.0-alpha.2",
+  "description": "Lightweight zero-dependency Redis Pub/Sub to SSE fan-out gateway for Modular-OS v2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

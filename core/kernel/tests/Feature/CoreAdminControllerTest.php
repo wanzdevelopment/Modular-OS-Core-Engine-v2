@@ -74,7 +74,6 @@ class CoreAdminControllerTest extends TestCase
             'module_id' => $moduleId,
             'name' => 'Hidden Secret Module',
             'frontend_type' => 'iframe',
-            'url' => '/modules/hidden/index.html',
             'remote_entry_url' => '/modules/hidden/index.html',
             'secret_key_encrypted' => 'mos_super_secret_should_never_leak_123456',
             'secret_key_preview' => 'mos_supe...3456',
@@ -154,7 +153,6 @@ class CoreAdminControllerTest extends TestCase
             'module_id' => 'rotate-test-' . time(),
             'name' => 'Rotate Module',
             'frontend_type' => 'iframe',
-            'url' => '/modules/rotate/index.html',
             'remote_entry_url' => '/modules/rotate/index.html',
             'secret_key_encrypted' => 'mos_old_secret_value_1234567890',
             'secret_key_preview' => 'mos_old_...7890',
@@ -179,7 +177,6 @@ class CoreAdminControllerTest extends TestCase
             'module_id' => 'toggle-test-module-' . time(),
             'name' => 'Toggle Module',
             'frontend_type' => 'iframe',
-            'url' => '/modules/toggle/index.html',
             'remote_entry_url' => '/modules/toggle/index.html',
             'secret_key_encrypted' => 'mos_toggle_secret_1234567890',
             'secret_key_preview' => 'mos_togg...7890',
@@ -225,6 +222,10 @@ class CoreAdminControllerTest extends TestCase
         $this->withHeaders($this->adminHeaders())
             ->putJson("/api/admin/extensions/{$ext->id}/toggle")
             ->assertStatus(200);
+
+        $this->getJson('/api/bootstrap')
+            ->assertStatus(200)
+            ->assertJsonStructure(['success', 'modules', 'default_home', 'extensions']);
 
         $this->withHeaders($this->adminHeaders())
             ->getJson('/api/admin/event-bus/logs')
