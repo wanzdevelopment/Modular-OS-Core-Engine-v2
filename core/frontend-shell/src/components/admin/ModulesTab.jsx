@@ -1,11 +1,12 @@
 import React from 'react';
-import { Edit, Home, Key, Plus, Power, Trash2 } from 'lucide-react';
+import { Edit, Home, Key, Plus, Power, Trash2, Upload } from 'lucide-react';
 import { TYPE_TAG_CLASS } from './adminStyles';
 
 export function ModulesTab({
   modules,
   actionLoading,
   onAdd,
+  onImport,
   onEdit,
   onOpenCredentials,
   onToggle,
@@ -19,9 +20,14 @@ export function ModulesTab({
         <span style={{ fontSize: '12.5px', color: 'var(--text-1)' }}>
           Registered satellite modules and runtime mount strategies.
         </span>
-        <button type="button" onClick={onAdd} className="mos-btn mos-btn-primary">
-          <Plus size={14} /> Register Module
-        </button>
+        <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center' }}>
+          <button type="button" onClick={onImport} className="mos-btn mos-btn-secondary">
+            <Upload size={14} /> Import Manifest
+          </button>
+          <button type="button" onClick={onAdd} className="mos-btn mos-btn-primary">
+            <Plus size={14} /> Register Module
+          </button>
+        </div>
       </div>
 
       <div className="mos-table-wrap">

@@ -31,5 +31,17 @@ return [
             static fn(string $origin): string => rtrim(trim($origin), '/'),
             explode(',', (string) env('ALLOWED_MODULE_ORIGINS', ''))
         ))),
+        'allowed_backend_hosts' => array_values(array_filter(array_map(
+            static fn(string $host): string => strtolower(trim($host)),
+            explode(',', (string) env('ALLOWED_BACKEND_HOSTS', '*-api'))
+        ))),
+        'blocked_backend_hosts' => [
+            'localhost',
+            'mysql',
+            'redis-broker',
+            'laravel-core',
+            'realtime-gateway',
+            'nginx-proxy',
+        ],
     ],
 ];

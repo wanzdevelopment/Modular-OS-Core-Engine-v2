@@ -4,6 +4,8 @@
   "version": "2.0.0",
   "frontend_type": "iframe",
   "remote_entry_url": "/modules/starter-emitter/index.html",
+  "backend_url": "http://starter-emitter-api:4101",
+  "health_url": "http://starter-emitter-api:4101/health",
   "api_prefix": "/api/modules/starter-emitter",
   "requires_auth": false,
   "events": {

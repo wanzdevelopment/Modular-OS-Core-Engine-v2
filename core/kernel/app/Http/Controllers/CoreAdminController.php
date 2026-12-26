@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Middleware\CheckExtensionActiveMiddleware;
+use App\Models\AuditLog;
 use App\Models\ExtensionRegistry;
 use App\Models\ModuleRegistry;
 use App\Services\EventBusService;
@@ -10,6 +11,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -57,13 +59,11 @@ class CoreAdminController extends Controller
 
         $url = trim($value);
 
-        // Reject control characters, path traversal, or protocol-relative URLs.
         if (preg_match('/[\x00-\x1F\x7F]/', $url) || str_contains($url, '..') || str_starts_with($url, '//')) {
             $fail("Đường dẫn {$attribute} chứa ký tự hoặc cấu trúc không an toàn.");
             return;
         }
 
-        // Allow safe same-origin static module paths.
         if (str_starts_with($url, '/')) {
             if (!preg_match('#^/modules/[a-zA-Z0-9._/\-]+$#', $url)) {
                 $fail("Đường dẫn tương đối {$attribute} phải bắt đầu bằng /modules/ và chỉ chứa ký tự hợp lệ.");
@@ -71,7 +71,6 @@ class CoreAdminController extends Controller
             return;
         }
 
-        // Absolute URLs must use http/https and match ALLOWED_MODULE_ORIGINS.
         $parts = parse_url($url);
         if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
             $fail("Đường dẫn {$attribute} không hợp lệ.");
@@ -92,8 +91,90 @@ class CoreAdminController extends Controller
         }
     }
 
+    /**
+     * SSRF-safe validation for internal/allowlisted module backend_url and health_url.
+     */
+    private function isBackendUrlSafe(string $url): ?string
+    {
+        if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+            return 'contains control characters';
+        }
+
+        $parts = parse_url($url);
+        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+            return 'must be a valid http(s) URL';
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return 'must not embed credentials';
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            return "scheme [{$scheme}] is not permitted";
+        }
+
+        $host = strtolower(trim($parts['host'], '[]'));
+        $blockedHosts = config('modular.security.blocked_backend_hosts', []);
+        if (in_array($host, $blockedHosts, true)) {
+            return "host [{$host}] is blocked";
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (
+                str_starts_with($host, '127.')
+                || str_starts_with($host, '169.254.')
+                || $host === '0.0.0.0'
+                || $host === '::1'
+                || str_starts_with($host, 'fe80:')
+            ) {
+                return "IP [{$host}] is blocked";
+            }
+        }
+
+        $allowedPatterns = config('modular.security.allowed_backend_hosts', ['*-api']);
+        $matched = false;
+        foreach ($allowedPatterns as $pattern) {
+            if ($pattern !== '' && fnmatch($pattern, $host, FNM_CASEFOLD)) {
+                $matched = true;
+                break;
+            }
+        }
+
+        if (!$matched) {
+            return "host [{$host}] does not match ALLOWED_BACKEND_HOSTS";
+        }
+
+        return null;
+    }
+
+    private function validateSafeBackendUrl(string $attribute, mixed $value, Closure $fail): void
+    {
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return;
+        }
+        if (!is_string($value)) {
+            $fail("Field {$attribute} must be a string URL.");
+            return;
+        }
+
+        $error = $this->isBackendUrlSafe(trim($value));
+        if ($error !== null) {
+            $fail("Invalid {$attribute}: {$error}.");
+        }
+    }
+
+    private function normalizeOptionalUrl(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $trimmed = trim($value);
+        return $trimmed === '' ? null : $trimmed;
+    }
+
     // =========================================================================
-    // 1. MODULES REGISTRY CRUD, TOGGLE & SECRET ROTATION
+    // 1. MODULES REGISTRY CRUD, MANIFEST IMPORT, HEALTH, TOGGLE & ROTATION
     // =========================================================================
 
     /**
@@ -114,6 +195,7 @@ class CoreAdminController extends Controller
     public function storeModule(Request $request)
     {
         $urlRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeEntryUrl($attribute, $value, $fail);
+        $backendRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeBackendUrl($attribute, $value, $fail);
 
         $validated = $request->validate([
             'module_id' => ['required', 'string', 'max:100', 'regex:/^[a-z0-9][a-z0-9\-_]*$/', 'unique:modules_registry,module_id'],
@@ -121,6 +203,8 @@ class CoreAdminController extends Controller
             'frontend_type' => ['nullable', 'in:federation,web-component,iframe'],
             'url' => ['required_without:remote_entry_url', 'nullable', 'string', 'max:500', $urlRule],
             'remote_entry_url' => ['required_without:url', 'nullable', 'string', 'max:500', $urlRule],
+            'backend_url' => ['nullable', 'string', 'max:500', $backendRule],
+            'health_url' => ['nullable', 'string', 'max:500', $backendRule],
             'secret_key' => ['nullable', 'string', 'min:16', 'max:255'],
             'requires_auth' => ['boolean'],
             'is_active' => ['boolean'],
@@ -146,6 +230,8 @@ class CoreAdminController extends Controller
                 'name' => $validated['name'],
                 'frontend_type' => $validated['frontend_type'] ?? 'iframe',
                 'remote_entry_url' => $url,
+                'backend_url' => $this->normalizeOptionalUrl($validated['backend_url'] ?? null),
+                'health_url' => $this->normalizeOptionalUrl($validated['health_url'] ?? null),
                 'secret_key_encrypted' => $plainSecret,
                 'secret_key_preview' => $this->makeSecretPreview($plainSecret),
                 'requires_auth' => $validated['requires_auth'] ?? false,
@@ -155,6 +241,11 @@ class CoreAdminController extends Controller
                 'allowed_scopes' => array_key_exists('allowed_scopes', $validated) ? $validated['allowed_scopes'] : null,
             ]);
         });
+
+        AuditLog::record($request, 'module.created', 'module', $module->module_id, [
+            'frontend_type' => $module->frontend_type,
+            'has_backend' => !empty($module->backend_url),
+        ]);
 
         $this->eventBus->publish(
             'MODULE_REGISTERED',
@@ -175,18 +266,164 @@ class CoreAdminController extends Controller
     }
 
     /**
+     * POST /api/admin/modules/import-manifest
+     * Upsert a module directly from its manifest.json without overwriting existing secrets.
+     */
+    public function importManifest(Request $request)
+    {
+        $urlRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeEntryUrl($attribute, $value, $fail);
+        $backendRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeBackendUrl($attribute, $value, $fail);
+
+        $validated = $request->validate([
+            'module_id' => ['required', 'string', 'max:100', 'regex:/^[a-z0-9][a-z0-9\-_]*$/'],
+            'name' => ['required', 'string', 'max:150'],
+            'frontend_type' => ['nullable', 'in:federation,web-component,iframe'],
+            'remote_entry_url' => ['required', 'string', 'max:500', $urlRule],
+            'backend_url' => ['nullable', 'string', 'max:500', $backendRule],
+            'health_url' => ['nullable', 'string', 'max:500', $backendRule],
+            'requires_auth' => ['nullable', 'boolean'],
+            'is_active' => ['nullable', 'boolean'],
+            'events' => ['nullable', 'array'],
+            'events.emits' => ['nullable', 'array'],
+            'events.emits.*' => ['string', 'max:100'],
+            'allowed_events' => ['nullable', 'array'],
+            'allowed_events.*' => ['string', 'max:100'],
+            'allowed_scopes' => ['nullable', 'array'],
+            'allowed_scopes.*' => ['in:public,user,admin'],
+        ]);
+
+        $allowedEvents = null;
+        if (isset($validated['events']) && array_key_exists('emits', $validated['events'])) {
+            $allowedEvents = $validated['events']['emits'];
+        } elseif (array_key_exists('allowed_events', $validated)) {
+            $allowedEvents = $validated['allowed_events'];
+        }
+
+        $attributes = [
+            'name' => $validated['name'],
+            'frontend_type' => $validated['frontend_type'] ?? 'iframe',
+            'remote_entry_url' => trim((string) $validated['remote_entry_url']),
+            'backend_url' => $this->normalizeOptionalUrl($validated['backend_url'] ?? null),
+            'health_url' => $this->normalizeOptionalUrl($validated['health_url'] ?? null),
+            'requires_auth' => $validated['requires_auth'] ?? false,
+            'is_active' => $validated['is_active'] ?? true,
+            'allowed_events' => $allowedEvents,
+        ];
+        if (array_key_exists('allowed_scopes', $validated)) {
+            $attributes['allowed_scopes'] = $validated['allowed_scopes'];
+        }
+
+        $existing = ModuleRegistry::where('module_id', $validated['module_id'])->first();
+        if ($existing) {
+            $existing->update($attributes);
+            AuditLog::record($request, 'module.imported', 'module', $existing->module_id, ['mode' => 'updated']);
+            $this->eventBus->publish('MODULE_UPDATED', ['module_id' => $existing->module_id], 'core-admin');
+
+            return response()->json([
+                'success' => true,
+                'action' => 'updated',
+                'message' => "Manifest updated existing module [{$existing->module_id}]. Secret unchanged.",
+                'module' => $existing->fresh(),
+            ]);
+        }
+
+        $plainSecret = $this->generateModuleSecret();
+        $module = ModuleRegistry::create(array_merge($attributes, [
+            'module_id' => $validated['module_id'],
+            'secret_key_encrypted' => $plainSecret,
+            'secret_key_preview' => $this->makeSecretPreview($plainSecret),
+            'is_default_home' => false,
+        ]));
+
+        AuditLog::record($request, 'module.imported', 'module', $module->module_id, ['mode' => 'created']);
+        $this->eventBus->publish(
+            'MODULE_REGISTERED',
+            [
+                'module_id' => $module->module_id,
+                'name' => $module->name,
+                'url' => $module->url,
+            ],
+            'core-admin'
+        );
+
+        return response()->json([
+            'success' => true,
+            'action' => 'created',
+            'message' => "Manifest registered module [{$module->module_id}]. Save the issued secret now.",
+            'module' => $module,
+            'issued_secret' => $plainSecret,
+        ], Response::HTTP_CREATED);
+    }
+
+    /**
+     * GET /api/admin/modules/health
+     * Probe each active module's configured health_url with SSRF re-check and latency measurement.
+     */
+    public function probeModuleHealth()
+    {
+        $modules = ModuleRegistry::orderBy('id', 'asc')->get();
+        $results = [];
+
+        foreach ($modules as $m) {
+            $entry = [
+                'module_id' => $m->module_id,
+                'name' => $m->name,
+                'is_active' => $m->is_active,
+                'health_url' => $m->health_url,
+                'status' => 'static',
+                'http_status' => null,
+                'latency_ms' => null,
+                'error' => null,
+            ];
+
+            if (!$m->is_active) {
+                $entry['status'] = 'disabled';
+            } elseif (!empty($m->health_url)) {
+                $ssrfError = $this->isBackendUrlSafe((string) $m->health_url);
+                if ($ssrfError !== null) {
+                    $entry['status'] = 'unhealthy';
+                    $entry['error'] = "Blocked URL: {$ssrfError}";
+                } else {
+                    $start = hrtime(true);
+                    try {
+                        $resp = Http::timeout(2)->connectTimeout(1)->acceptJson()->get((string) $m->health_url);
+                        $entry['latency_ms'] = (int) round((hrtime(true) - $start) / 1_000_000);
+                        $entry['http_status'] = $resp->status();
+                        $entry['status'] = $resp->successful() ? 'healthy' : 'unhealthy';
+                    } catch (\Throwable $e) {
+                        $entry['latency_ms'] = (int) round((hrtime(true) - $start) / 1_000_000);
+                        $entry['status'] = 'unhealthy';
+                        $entry['error'] = substr($e->getMessage(), 0, 120);
+                    }
+                }
+            }
+
+            $results[] = $entry;
+        }
+
+        return response()->json([
+            'success' => true,
+            'probed_at' => now()->toIso8601String(),
+            'modules' => $results,
+        ]);
+    }
+
+    /**
      * PUT /api/admin/modules/{id}
      */
     public function updateModule(Request $request, $id)
     {
         $module = ModuleRegistry::findOrFail($id);
         $urlRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeEntryUrl($attribute, $value, $fail);
+        $backendRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeBackendUrl($attribute, $value, $fail);
 
         $validated = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:150'],
             'frontend_type' => ['sometimes', 'required', 'in:federation,web-component,iframe'],
             'url' => ['sometimes', 'nullable', 'string', 'max:500', $urlRule],
             'remote_entry_url' => ['sometimes', 'nullable', 'string', 'max:500', $urlRule],
+            'backend_url' => ['sometimes', 'nullable', 'string', 'max:500', $backendRule],
+            'health_url' => ['sometimes', 'nullable', 'string', 'max:500', $backendRule],
             'secret_key' => ['sometimes', 'nullable', 'string', 'min:16', 'max:255'],
             'requires_auth' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
@@ -203,6 +440,13 @@ class CoreAdminController extends Controller
             }
         }
 
+        if (array_key_exists('backend_url', $validated)) {
+            $updates['backend_url'] = $this->normalizeOptionalUrl($validated['backend_url']);
+        }
+        if (array_key_exists('health_url', $validated)) {
+            $updates['health_url'] = $this->normalizeOptionalUrl($validated['health_url']);
+        }
+
         if (!empty($validated['remote_entry_url'])) {
             $updates['remote_entry_url'] = trim((string) $validated['remote_entry_url']);
         } elseif (!empty($validated['url'])) {
@@ -217,6 +461,9 @@ class CoreAdminController extends Controller
         }
 
         $module->update($updates);
+        AuditLog::record($request, 'module.updated', 'module', $module->module_id, [
+            'fields' => array_keys($updates),
+        ]);
 
         $this->eventBus->publish(
             'MODULE_UPDATED',
@@ -240,7 +487,7 @@ class CoreAdminController extends Controller
     /**
      * POST /api/admin/modules/{id}/rotate-secret
      */
-    public function rotateSecret($id)
+    public function rotateSecret(Request $request, $id)
     {
         $module = ModuleRegistry::findOrFail($id);
         $newSecret = $this->generateModuleSecret();
@@ -248,6 +495,8 @@ class CoreAdminController extends Controller
         $module->secret_key_encrypted = $newSecret;
         $module->secret_key_preview = $this->makeSecretPreview($newSecret);
         $module->save();
+
+        AuditLog::record($request, 'module.secret_rotated', 'module', $module->module_id);
 
         $this->eventBus->publish(
             'MODULE_SECRET_ROTATED',
@@ -266,13 +515,14 @@ class CoreAdminController extends Controller
     /**
      * DELETE /api/admin/modules/{id}
      */
-    public function deleteModule($id)
+    public function deleteModule(Request $request, $id)
     {
         $module = ModuleRegistry::findOrFail($id);
         $moduleId = $module->module_id;
         $moduleName = $module->name;
 
         $module->delete();
+        AuditLog::record($request, 'module.deleted', 'module', $moduleId);
 
         $this->eventBus->publish(
             'MODULE_DELETED',
@@ -289,7 +539,7 @@ class CoreAdminController extends Controller
     /**
      * PUT /api/admin/modules/{id}/toggle
      */
-    public function toggleModule($id)
+    public function toggleModule(Request $request, $id)
     {
         $module = ModuleRegistry::findOrFail($id);
         $module->is_active = !$module->is_active;
@@ -299,6 +549,9 @@ class CoreAdminController extends Controller
         }
 
         $module->save();
+        AuditLog::record($request, 'module.toggled', 'module', $module->module_id, [
+            'is_active' => $module->is_active,
+        ]);
 
         $this->eventBus->publish(
             'MODULE_STATUS_CHANGED',
@@ -319,7 +572,7 @@ class CoreAdminController extends Controller
     /**
      * PUT /api/admin/modules/{id}/set-home
      */
-    public function setDefaultHome($id)
+    public function setDefaultHome(Request $request, $id)
     {
         $targetModule = ModuleRegistry::findOrFail($id);
 
@@ -337,6 +590,8 @@ class CoreAdminController extends Controller
             $targetModule->save();
         });
 
+        AuditLog::record($request, 'module.home_changed', 'module', $targetModule->module_id, ['is_default_home' => true]);
+
         $this->eventBus->publish(
             'MODULE_HOME_CHANGED',
             ['module_id' => $targetModule->module_id],
@@ -353,11 +608,13 @@ class CoreAdminController extends Controller
     /**
      * PUT /api/admin/modules/{id}/unset-home
      */
-    public function unsetDefaultHome($id)
+    public function unsetDefaultHome(Request $request, $id)
     {
         $targetModule = ModuleRegistry::findOrFail($id);
         $targetModule->is_default_home = false;
         $targetModule->save();
+
+        AuditLog::record($request, 'module.home_changed', 'module', $targetModule->module_id, ['is_default_home' => false]);
 
         $this->eventBus->publish(
             'MODULE_HOME_CHANGED',
@@ -405,6 +662,8 @@ class CoreAdminController extends Controller
             'is_active' => $validated['is_active'] ?? true,
         ]);
 
+        AuditLog::record($request, 'extension.created', 'extension', $extension->identifier);
+
         $this->eventBus->publish(
             'EXTENSION_REGISTERED',
             ['identifier' => $extension->identifier],
@@ -421,7 +680,7 @@ class CoreAdminController extends Controller
     /**
      * PUT /api/admin/extensions/{id}/toggle
      */
-    public function toggleExtension($id)
+    public function toggleExtension(Request $request, $id)
     {
         $extension = ExtensionRegistry::findOrFail($id);
 
@@ -436,6 +695,10 @@ class CoreAdminController extends Controller
         $extension->is_active = !$extension->is_active;
         $extension->save();
         Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $extension->identifier);
+
+        AuditLog::record($request, 'extension.toggled', 'extension', $extension->identifier, [
+            'is_active' => $extension->is_active,
+        ]);
 
         $this->eventBus->publish(
             'EXTENSION_STATUS_CHANGED',
@@ -456,7 +719,7 @@ class CoreAdminController extends Controller
     /**
      * DELETE /api/admin/extensions/{id}
      */
-    public function deleteExtension($id)
+    public function deleteExtension(Request $request, $id)
     {
         $extension = ExtensionRegistry::findOrFail($id);
 
@@ -473,6 +736,8 @@ class CoreAdminController extends Controller
         Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $identifier);
         $extension->delete();
 
+        AuditLog::record($request, 'extension.deleted', 'extension', $identifier);
+
         $this->eventBus->publish(
             'EXTENSION_DELETED',
             ['identifier' => $identifier],
@@ -486,7 +751,7 @@ class CoreAdminController extends Controller
     }
 
     // =========================================================================
-    // 3. EVENT BUS LOGS
+    // 3. EVENT BUS & AUDIT LOGS
     // =========================================================================
 
     /**
@@ -498,6 +763,19 @@ class CoreAdminController extends Controller
         return response()->json([
             'success' => true,
             'count' => count($logs),
+            'logs' => $logs,
+        ]);
+    }
+
+    /**
+     * GET /api/admin/audit-logs
+     */
+    public function getAuditLogs()
+    {
+        $logs = AuditLog::orderBy('id', 'desc')->limit(50)->get();
+        return response()->json([
+            'success' => true,
+            'count' => $logs->count(),
             'logs' => $logs,
         ]);
     }

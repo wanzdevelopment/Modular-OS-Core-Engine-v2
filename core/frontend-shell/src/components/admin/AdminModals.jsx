@@ -118,6 +118,30 @@ export function ModuleFormModal({
             />
           </div>
 
+          <div className="mos-grid-2">
+            <div>
+              <label className="mos-label">Backend URL (optional, dynamic BFF)</label>
+              <input
+                type="text"
+                placeholder="http://my-module-api:4102"
+                value={form.backend_url || ''}
+                onChange={(e) => setForm({ ...form, backend_url: e.target.value })}
+                className="mos-input mos-mono"
+              />
+            </div>
+
+            <div>
+              <label className="mos-label">Health URL (optional)</label>
+              <input
+                type="text"
+                placeholder="http://my-module-api:4102/health"
+                value={form.health_url || ''}
+                onChange={(e) => setForm({ ...form, health_url: e.target.value })}
+                className="mos-input mos-mono"
+              />
+            </div>
+          </div>
+
           <div>
             <label className="mos-label">Allowed Events (ACL, comma-separated, optional)</label>
             <input
@@ -305,6 +329,84 @@ await publishEvent({
           <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary">Close</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+export function ImportManifestModal({ loading, onSubmit, onClose }) {
+  useEscapeClose(onClose);
+  const [rawJson, setRawJson] = React.useState('');
+  const [parseError, setParseError] = React.useState('');
+
+  const handleFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setRawJson(String(reader.result || ''));
+      setParseError('');
+    };
+    reader.readAsText(file);
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setParseError('Manifest must be a JSON object.');
+        return;
+      }
+      setParseError('');
+      onSubmit(parsed);
+    } catch (err) {
+      setParseError('Invalid JSON: ' + err.message);
+    }
+  };
+
+  return (
+    <div className="mos-modal-overlay" role="dialog" aria-modal="true" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="mos-modal" style={{ maxWidth: '580px' }} onSubmit={handleSubmit}>
+        <div className="mos-modal-head">
+          <h3 className="mos-modal-title">Import Module Manifest</h3>
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-ghost mos-btn-icon" aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mos-modal-body">
+          <div>
+            <label className="mos-label">Load manifest.json file</label>
+            <input type="file" accept=".json,application/json" onChange={handleFile} className="mos-input" style={{ paddingTop: '6px' }} />
+          </div>
+
+          <div>
+            <label className="mos-label">Manifest JSON</label>
+            <textarea
+              required
+              rows={10}
+              value={rawJson}
+              onChange={(e) => { setRawJson(e.target.value); setParseError(''); }}
+              placeholder='{"module_id":"notes","name":"Notes","remote_entry_url":"/modules/notes/index.html"}'
+              className="mos-input mos-mono"
+              style={{ height: 'auto', padding: '10px', resize: 'vertical', lineHeight: 1.45 }}
+            />
+          </div>
+
+          {parseError && (
+            <div className="mos-callout is-err" style={{ marginBottom: 0 }}>
+              <span style={{ fontSize: '12px' }}>{parseError}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="mos-modal-foot">
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary">Cancel</button>
+          <button type="submit" disabled={loading || !rawJson.trim()} className="mos-btn mos-btn-primary">
+            {loading ? 'Importing...' : 'Import & Sync'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { encodeRespCommand, parseRespFrame, RedisCommandClient } from './resp.mjs';
 import { canReceiveEvent, revokeClientsByJti, verifyJwt } from './auth.mjs';
+import { parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
 const REDIS_HOST = process.env.REDIS_HOST || 'redis-broker';
@@ -245,6 +246,22 @@ const server = http.createServer(async (req, res) => {
     req.on('close', () => {
       clearInterval(heartbeat);
       clients.delete(client);
+    });
+    return;
+  }
+
+  if (urlObj.pathname.startsWith('/api/modules/')) {
+    const route = parseModuleProxyPath(urlObj.pathname);
+    if (!route) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error_code: 'INVALID_MODULE_PATH' }));
+      return;
+    }
+    await proxyModuleRequest(req, res, {
+      redisCmd,
+      moduleId: route.moduleId,
+      targetPath: route.targetPath,
+      search: urlObj.search,
     });
     return;
   }

@@ -39,6 +39,8 @@ class DatabaseSeeder extends Seeder
                 'name' => 'Starter Emitter (BFF + HMAC)',
                 'frontend_type' => 'iframe',
                 'remote_entry_url' => '/modules/starter-emitter/index.html',
+                'backend_url' => 'http://starter-emitter-api:4101',
+                'health_url' => 'http://starter-emitter-api:4101/health',
                 'secret_key_encrypted' => $emitterSecret,
                 'secret_key_preview' => $emitterPreview,
                 'is_active' => true,

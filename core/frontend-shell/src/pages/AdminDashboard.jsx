@@ -6,13 +6,15 @@ import { api } from '../api/apiClient';
 import { ModulesTab } from '../components/admin/ModulesTab';
 import { ExtensionsTab } from '../components/admin/ExtensionsTab';
 import { HealthTab } from '../components/admin/HealthTab';
-import { CredentialsModal, ExtensionFormModal, ModuleFormModal } from '../components/admin/AdminModals';
+import { CredentialsModal, ExtensionFormModal, ImportManifestModal, ModuleFormModal } from '../components/admin/AdminModals';
 
 const EMPTY_MODULE_FORM = {
   module_id: '',
   name: '',
   frontend_type: 'iframe',
   remote_entry_url: '',
+  backend_url: '',
+  health_url: '',
   secret_key: '',
   allowed_events_text: '',
   requires_auth: false,
@@ -47,12 +49,15 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [modules, setModules] = useState([]);
   const [extensions, setExtensions] = useState([]);
   const [healthStatus, setHealthStatus] = useState(null);
+  const [moduleHealth, setModuleHealth] = useState([]);
   const [eventLogs, setEventLogs] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
   const [feedback, setFeedback] = useState(null);
 
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [showAddExtModal, setShowAddExtModal] = useState(false);
   const [editingModule, setEditingModule] = useState(null);
   const [credentialsModule, setCredentialsModule] = useState(null);
@@ -74,16 +79,20 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const fetchAllData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [modData, extData, hData, logData] = await Promise.all([
+      const [modData, extData, hData, logData, probeData, auditData] = await Promise.all([
         api.get('/admin/modules'),
         api.get('/admin/extensions'),
         api.get('/health'),
         api.get('/admin/event-bus/logs'),
+        api.get('/admin/modules/health').catch(() => ({ modules: [] })),
+        api.get('/admin/audit-logs').catch(() => ({ logs: [] })),
       ]);
       setModules(modData.modules || []);
       setExtensions(extData.extensions || []);
       setHealthStatus(hData.checks);
       setEventLogs(logData.logs || []);
+      setModuleHealth(probeData.modules || []);
+      setAuditLogs(auditData.logs || []);
     } catch (e) {
       setFeedback({ type: 'error', message: 'Core API error: ' + e.message });
     } finally {
@@ -166,10 +175,31 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       name: mod.name || '',
       frontend_type: mod.frontend_type || 'iframe',
       remote_entry_url: mod.remote_entry_url || mod.url || '',
+      backend_url: mod.backend_url || '',
+      health_url: mod.health_url || '',
       secret_key: '',
       allowed_events_text: Array.isArray(mod.allowed_events) ? mod.allowed_events.join(', ') : '',
       requires_auth: Boolean(mod.requires_auth),
       is_default_home: Boolean(mod.is_default_home),
+    });
+  };
+
+  const handleImportManifest = (manifestObj) => {
+    runAction('import-manifest', async () => {
+      const res = await api.post('/admin/modules/import-manifest', manifestObj);
+      notifyChange(res.message);
+      setShowImportModal(false);
+      if (res.module && res.issued_secret) {
+        setCredentialsModule(res.module);
+        setIssuedSecret(res.issued_secret);
+      }
+    });
+  };
+
+  const handleProbeHealth = () => {
+    runAction('probe-health', async () => {
+      const probeData = await api.get('/admin/modules/health');
+      setModuleHealth(probeData.modules || []);
     });
   };
 
@@ -308,6 +338,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
           modules={modules}
           actionLoading={actionLoading}
           onAdd={() => setShowAddModuleModal(true)}
+          onImport={() => setShowImportModal(true)}
           onEdit={handleOpenEdit}
           onOpenCredentials={(mod) => { setCredentialsModule(mod); setIssuedSecret(null); }}
           onToggle={(id) => runAction(`mod-toggle-${id}`, async () => notifyChange((await api.put(`/admin/modules/${id}/toggle`)).message))}
@@ -333,7 +364,23 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
         />
       )}
 
-      {activeTab === 'health' && <HealthTab healthStatus={healthStatus} eventLogs={eventLogs} />}
+      {activeTab === 'health' && (
+        <HealthTab
+          healthStatus={healthStatus}
+          eventLogs={eventLogs}
+          moduleHealth={moduleHealth}
+          auditLogs={auditLogs}
+          onProbeHealth={handleProbeHealth}
+        />
+      )}
+
+      {showImportModal && (
+        <ImportManifestModal
+          loading={actionLoading === 'import-manifest'}
+          onSubmit={handleImportManifest}
+          onClose={() => setShowImportModal(false)}
+        />
+      )}
 
       {showAddModuleModal && (
         <ModuleFormModal

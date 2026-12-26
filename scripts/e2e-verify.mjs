@@ -78,6 +78,29 @@ async function run() {
   assert.equal('secret_key' in emitter, false, 'secret_key must never be exposed');
   assert.equal('secret_key_encrypted' in emitter, false, 'secret_key_encrypted must never be exposed');
 
+  // 3b. Dynamic BFF Proxy checks + Module Health Probe + Audit Trail
+  const unknownBff = await fetch(`${BASE_URL}/api/modules/non-existent-module/health`);
+  assert.equal(unknownBff.status, 404, 'Unknown dynamic BFF route must return 404');
+
+  const emitterHealth = await fetch(`${BASE_URL}/api/modules/starter-emitter/health`);
+  assert.equal(emitterHealth.status, 200, 'starter-emitter health via dynamic BFF proxy must return 200');
+
+  const probeRes = await fetch(`${BASE_URL}/api/core/admin/modules/health`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(probeRes.status, 200, 'Module health probe endpoint must return 200');
+  const probeData = await probeRes.json();
+  const emitterProbe = probeData.modules.find((m) => m.module_id === 'starter-emitter');
+  const listenerProbe = probeData.modules.find((m) => m.module_id === 'starter-listener');
+  assert.equal(emitterProbe?.status, 'healthy', `Expected starter-emitter healthy, got ${JSON.stringify(emitterProbe)}`);
+  assert.equal(typeof emitterProbe?.latency_ms, 'number', 'Healthy probe must report numeric latency_ms');
+  assert.equal(listenerProbe?.status, 'static', `Expected starter-listener static, got ${JSON.stringify(listenerProbe)}`);
+
+  const auditRes = await fetch(`${BASE_URL}/api/core/admin/audit-logs`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(auditRes.status, 200, 'Audit logs endpoint must return 200');
+
   // 4. Verify ?token= query param is rejected, then issue a single-use SSE ticket
   const queryTokenSse = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`);
   assert.equal(queryTokenSse.status, 401, 'SSE stream must reject JWT in query string');

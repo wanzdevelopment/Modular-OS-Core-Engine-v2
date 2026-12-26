@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import net from 'node:net';
 import { createHmac } from 'node:crypto';
 import { encodeRespCommand, parseRespFrame, RedisCommandClient, redisExists } from '../src/resp.mjs';
 import { canReceiveEvent, revokeClientsByJti, verifyJwt } from '../src/auth.mjs';
+import { parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
 
@@ -160,5 +162,91 @@ test('RedisCommandClient pipelines AUTH, EXISTS, GETDEL and reconnects after dro
   } finally {
     client.close();
     server.close();
+  }
+});
+
+test('parseModuleProxyPath parses valid module routes and rejects invalid IDs', () => {
+  assert.deepEqual(parseModuleProxyPath('/api/modules/starter-emitter/emit'), {
+    moduleId: 'starter-emitter',
+    targetPath: '/emit',
+  });
+  assert.deepEqual(parseModuleProxyPath('/api/modules/shop_v2'), {
+    moduleId: 'shop_v2',
+    targetPath: '/',
+  });
+  assert.equal(parseModuleProxyPath('/api/modules/../evil'), null);
+  assert.equal(parseModuleProxyPath('/api/core/health'), null);
+});
+
+test('proxyModuleRequest forwards POST JSON, returns 404 for missing backend and 502 when unreachable', async () => {
+  const upstream = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        method: req.method,
+        url: req.url,
+        customHeader: req.headers['x-test-flag'] || null,
+        body: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'),
+      }));
+    });
+  });
+
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = upstream.address().port;
+
+  // Grab a guaranteed-closed port for 502 check
+  const closedServer = http.createServer();
+  await new Promise((resolve) => closedServer.listen(0, '127.0.0.1', resolve));
+  const closedPort = closedServer.address().port;
+  await new Promise((resolve) => closedServer.close(resolve));
+
+  const routes = new Map([
+    ['module:backend:demo-ok', `http://127.0.0.1:${upstreamPort}`],
+    ['module:backend:demo-down', `http://127.0.0.1:${closedPort}`],
+  ]);
+  const mockRedis = {
+    async send([cmd, key]) {
+      assert.equal(cmd, 'GET');
+      return routes.get(key) ?? null;
+    },
+  };
+
+  const proxyServer = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url, 'http://localhost');
+    const parsed = parseModuleProxyPath(urlObj.pathname);
+    await proxyModuleRequest(req, res, {
+      redisCmd: mockRedis,
+      moduleId: parsed.moduleId,
+      targetPath: parsed.targetPath,
+      search: urlObj.search,
+    });
+  });
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxyServer.address().port;
+
+  try {
+    const okRes = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/demo-ok/emit?v=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Test-Flag': 'yes' },
+      body: JSON.stringify({ hello: 'world' }),
+    });
+    assert.equal(okRes.status, 201);
+    const okData = await okRes.json();
+    assert.equal(okData.url, '/emit?v=1');
+    assert.equal(okData.customHeader, 'yes');
+    assert.deepEqual(okData.body, { hello: 'world' });
+
+    const missingRes = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/unknown-mod/health`);
+    assert.equal(missingRes.status, 404);
+    assert.equal((await missingRes.json()).error_code, 'MODULE_BACKEND_NOT_FOUND');
+
+    const downRes = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/demo-down/health`);
+    assert.equal(downRes.status, 502);
+    assert.equal((await downRes.json()).error_code, 'MODULE_BACKEND_UNAVAILABLE');
+  } finally {
+    proxyServer.close();
+    upstream.close();
   }
 });

@@ -266,4 +266,72 @@ class CoreAdminControllerTest extends TestCase
             ->assertStatus(422)
             ->assertJson(['error_code' => 'PROTECTED_EXTENSION']);
     }
+
+    public function test_import_manifest_ssrf_guard_health_probe_and_audit_logs(): void
+    {
+        $moduleId = 'manifest-demo-' . time();
+
+        try {
+            // SSRF-unsafe backend/health URLs must be rejected
+            foreach (['http://169.254.169.254/latest/meta-data', 'http://redis-broker:6379', 'http://127.0.0.1:8000'] as $badUrl) {
+                $this->withHeaders($this->adminHeaders())
+                    ->postJson('/api/admin/modules/import-manifest', [
+                        'module_id' => $moduleId,
+                        'name' => 'SSRF Attempt',
+                        'remote_entry_url' => "/modules/{$moduleId}/index.html",
+                        'backend_url' => $badUrl,
+                    ])
+                    ->assertStatus(422);
+            }
+
+            // First import creates module with issued_secret and maps events.emits -> allowed_events
+            $createRes = $this->withHeaders($this->adminHeaders())
+                ->postJson('/api/admin/modules/import-manifest', [
+                    'module_id' => $moduleId,
+                    'name' => 'Manifest Demo',
+                    'frontend_type' => 'iframe',
+                    'remote_entry_url' => "/modules/{$moduleId}/index.html",
+                    'backend_url' => 'http://demo-api:4105',
+                    'events' => ['emits' => ['DEMO_CREATED']],
+                ])
+                ->assertStatus(201)
+                ->assertJsonPath('action', 'created')
+                ->assertJsonPath('module.allowed_events', ['DEMO_CREATED'])
+                ->assertJsonPath('module.backend_url', 'http://demo-api:4105');
+
+            $this->assertNotEmpty($createRes->json('issued_secret'));
+
+            // Re-importing updates metadata without rotating/exposing secret
+            $updateRes = $this->withHeaders($this->adminHeaders())
+                ->postJson('/api/admin/modules/import-manifest', [
+                    'module_id' => $moduleId,
+                    'name' => 'Manifest Demo v2',
+                    'frontend_type' => 'iframe',
+                    'remote_entry_url' => "/modules/{$moduleId}/index.html",
+                    'backend_url' => 'http://demo-api:4106',
+                    'events' => ['emits' => ['DEMO_CREATED', 'DEMO_UPDATED']],
+                ])
+                ->assertStatus(200)
+                ->assertJsonPath('action', 'updated')
+                ->assertJsonPath('module.name', 'Manifest Demo v2')
+                ->assertJsonPath('module.backend_url', 'http://demo-api:4106');
+
+            $this->assertArrayNotHasKey('issued_secret', $updateRes->json());
+
+            $this->withHeaders($this->adminHeaders())
+                ->getJson('/api/admin/modules/health')
+                ->assertStatus(200)
+                ->assertJsonStructure(['success', 'probed_at', 'modules']);
+
+            $auditRes = $this->withHeaders($this->adminHeaders())
+                ->getJson('/api/admin/audit-logs')
+                ->assertStatus(200)
+                ->assertJsonStructure(['success', 'count', 'logs']);
+
+            $actions = collect($auditRes->json('logs'))->pluck('action')->all();
+            $this->assertContains('module.imported', $actions);
+        } finally {
+            ModuleRegistry::where('module_id', $moduleId)->delete();
+        }
+    }
 }

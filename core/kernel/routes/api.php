@@ -28,6 +28,8 @@ Route::middleware([GatekeeperMiddleware::class])->group(function () {
 // 3. CORE ADMIN ENDPOINTS (CAMS JWT + super_admin RBAC)
 Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(function () {
     Route::get('/modules', [CoreAdminController::class, 'listModules']);
+    Route::post('/modules/import-manifest', [CoreAdminController::class, 'importManifest']);
+    Route::get('/modules/health', [CoreAdminController::class, 'probeModuleHealth']);
     Route::post('/modules', [CoreAdminController::class, 'storeModule']);
     Route::put('/modules/{id}', [CoreAdminController::class, 'updateModule']);
     Route::delete('/modules/{id}', [CoreAdminController::class, 'deleteModule']);
@@ -42,4 +44,5 @@ Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(fun
     Route::delete('/extensions/{id}', [CoreAdminController::class, 'deleteExtension']);
 
     Route::get('/event-bus/logs', [CoreAdminController::class, 'getEventLogs']);
+    Route::get('/audit-logs', [CoreAdminController::class, 'getAuditLogs']);
 });
