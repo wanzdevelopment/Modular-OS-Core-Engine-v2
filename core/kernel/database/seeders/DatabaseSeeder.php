@@ -22,7 +22,7 @@ class DatabaseSeeder extends Seeder
                 [
                     'password' => Hash::make($adminPassword),
                     'display_name' => 'Hạt Nhân Quản Trị',
-                    'avatar' => 'https://api.dicebear.com/7.x/bottts/svg?seed=ModularAdmin',
+                    'avatar' => null,
                     'global_role' => 'super_admin',
                     'status' => 'active',
                 ]

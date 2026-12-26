@@ -96,10 +96,35 @@ export function Header({ onToggleSidebar }) {
         {currentUser ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <div className="mos-user-btn">
-              <img
-                src={currentUser.avatar || 'https://api.dicebear.com/7.x/bottts/svg?seed=User'}
-                alt={currentUser.displayName}
-              />
+              {currentUser.avatar ? (
+                <img src={currentUser.avatar} alt={currentUser.displayName} />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: '22px',
+                    height: '22px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: '3px',
+                    background: 'var(--bg-3)',
+                    border: '1px solid var(--border-2)',
+                    color: 'var(--text-0)',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    flexShrink: 0,
+                  }}
+                >
+                  {(currentUser.displayName || currentUser.email || 'U')
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((p) => p[0]?.toUpperCase() || '')
+                    .join('')}
+                </span>
+              )}
               <span className="mos-user-name" style={{ fontWeight: 500 }}>{currentUser.displayName}</span>
               <span className="mos-tag">{currentUser.globalRole}</span>
             </div>

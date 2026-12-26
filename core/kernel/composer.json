@@ -1,7 +1,7 @@
 {
   "name": "modular-os/kernel",
   "type": "project",
-  "description": "Modular-OS Microkernel Core Engine (Laravel 11)",
+  "description": "Modular-OS Microkernel Core Engine (Laravel 12)",
   "keywords": [
     "microkernel",
     "laravel",
@@ -11,9 +11,9 @@
   ],
   "license": "MIT",
   "require": {
-    "php": "^8.2",
-    "firebase/php-jwt": "^6.10",
-    "laravel/framework": "^11.0",
+    "php": "^8.4",
+    "firebase/php-jwt": "^7.0",
+    "laravel/framework": "^12.0",
     "laravel/octane": "^2.22",
     "spiral/roadrunner-cli": "^2.6.0",
     "spiral/roadrunner-http": "^3.3.0"
@@ -21,7 +21,7 @@
   "require-dev": {
     "fakerphp/faker": "^1.23",
     "mockery/mockery": "^1.6",
-    "phpunit/phpunit": "^10.5"
+    "phpunit/phpunit": "^11.5"
   },
   "autoload": {
     "psr-4": {

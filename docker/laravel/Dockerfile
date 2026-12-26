@@ -24,7 +24,7 @@ COPY core/kernel ./
 COPY core/extensions ./core/extensions
 
 RUN composer dump-autoload --optimize --no-dev \
-    && ./vendor/bin/rr get-binary -n -l /usr/local/bin \
+    && ./vendor/bin/rr get-binary -n -f "2025.*" -l /usr/local/bin \
     && chmod +x /usr/local/bin/rr \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
 

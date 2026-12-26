@@ -69,9 +69,9 @@ jobs:
           docker compose exec -T laravel-core php artisan migrate --force
           docker compose exec -T laravel-core php artisan db:seed --force
 
-      - name: Run Backend PHPUnit Suite
+      - name: Run Backend Audit & PHPUnit Suite
         run: |
-          docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && vendor/bin/phpunit --testdox"
+          docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && composer audit --locked && vendor/bin/phpunit --testdox"
 
       - name: Re-seed Clean State Before E2E
         run: docker compose exec -T laravel-core php artisan db:seed --force
@@ -81,8 +81,8 @@ jobs:
           curl -sf http://localhost/api/core/health | grep -q '"status":"ok"'
           curl -sf http://localhost/api/core/bootstrap | grep -q '"starter-emitter"'
           curl -sf http://localhost/ | grep -q '<!'
-          curl -sf http://localhost/modules/starter-emitter/index.html | grep -q 'Starter Emitter'
-          curl -sf http://localhost/modules/starter-listener/index.html | grep -q 'Starter Listener'
+          curl -sf http://localhost/modules/starter-emitter/index.html | grep -q 'starter-emitter'
+          curl -sf http://localhost/modules/starter-listener/index.html | grep -q 'starter-listener'
           curl -sf http://localhost/api/modules/starter-emitter/health | grep -q '"status":"ok"'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/core/admin/modules)" = "401"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/core/events/stream)" = "401"

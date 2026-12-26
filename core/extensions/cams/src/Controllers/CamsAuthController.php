@@ -57,7 +57,7 @@ class CamsAuthController extends Controller
                 'email' => $superadminEmail,
                 'password' => Hash::make($password),
                 'display_name' => 'Hạt Nhân Quản Trị',
-                'avatar' => 'https://api.dicebear.com/7.x/bottts/svg?seed=ModularAdmin',
+                'avatar' => null,
                 'global_role' => 'super_admin',
                 'status' => 'active',
             ]);
