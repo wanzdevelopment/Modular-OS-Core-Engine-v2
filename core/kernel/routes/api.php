@@ -3,7 +3,6 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\ModuleRegistryController;
 use App\Http\Controllers\EventBusController;
-use App\Http\Controllers\AdminController;
 use App\Http\Controllers\CoreAdminController;
 use App\Http\Middleware\GatekeeperMiddleware;
 

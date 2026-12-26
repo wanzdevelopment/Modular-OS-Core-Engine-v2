@@ -4,6 +4,12 @@ node_modules/
 vendor/
 **/vendor/
 
+# Build outputs
+dist/
+**/dist/
+coverage/
+**/coverage/
+
 # Environment files
 .env
 .env.*

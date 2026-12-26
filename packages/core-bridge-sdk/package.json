@@ -1,11 +1,14 @@
 {
   "name": "@modular-os/bridge",
-  "version": "1.0.0",
+  "version": "2.0.0-alpha.1",
   "description": "Universal SDK Bridge for Modular-OS Microkernel & Micro-Frontend Ecosystem",
   "type": "module",
-  "main": "index.js",
+  "main": "dist/index.js",
   "exports": {
-    ".": "./index.js"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
   "types": "dist/index.d.ts",
   "scripts": {
