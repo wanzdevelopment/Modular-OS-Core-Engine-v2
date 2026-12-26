@@ -11,8 +11,8 @@ import { X, Lock, Mail, ShieldCheck, Loader2 } from 'lucide-react';
  */
 export function GlobalLoginModal() {
   const [isOpen, setIsOpen] = useState(false);
-  const [email, setEmail] = useState('admin@modular-os.internal');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -23,8 +23,9 @@ export function GlobalLoginModal() {
       setIsOpen(true);
     };
 
-    // 2. Lắng nghe postMessage từ Iframe
+    // 2. Lắng nghe postMessage cùng origin (iframe cross-origin được xác thực bởi UniversalModuleLoader)
     const handlePostMessage = (event) => {
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === 'MODULAR_OS_REQUIRE_LOGIN') {
         handleOpenModal();
       }
@@ -189,16 +190,6 @@ export function GlobalLoginModal() {
               />
               <Lock size={16} style={{ position: 'absolute', left: '0.8rem', top: '0.85rem', color: '#64748b' }} />
             </div>
-          </div>
-
-          <div style={{
-            fontSize: '0.75rem',
-            color: '#64748b',
-            background: 'rgba(255, 255, 255, 0.03)',
-            padding: '0.5rem 0.75rem',
-            borderRadius: '6px'
-          }}>
-            Tài khoản Super Admin mặc định: <code style={{ color: '#a5b4fc' }}>admin@modular-os.internal</code> / pass: <code style={{ color: '#a5b4fc' }}>admin123</code>
           </div>
 
           <button

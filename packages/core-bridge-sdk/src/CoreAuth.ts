@@ -54,7 +54,12 @@ export class CoreAuth {
         if (!token) return null;
 
         try {
-            const base64Url = token.split('.')[1];
+            const parts = token.split('.');
+            if (parts.length !== 3) {
+                this.clearToken();
+                return null;
+            }
+            const base64Url = parts[1];
             const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
             const jsonPayload = decodeURIComponent(
                 atob(base64)
@@ -63,6 +68,10 @@ export class CoreAuth {
                     .join('')
             );
             const decoded = JSON.parse(jsonPayload);
+            if (decoded.exp && decoded.exp * 1000 <= Date.now()) {
+                this.clearToken();
+                return null;
+            }
             return {
                 id: decoded.sub || decoded.user_id,
                 email: decoded.email,

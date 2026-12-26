@@ -27,12 +27,12 @@ Route::middleware([GatekeeperMiddleware::class])->group(function () {
 });
 
 // Kênh phân phối sự kiện thời gian thực đa máy khách (Server-Sent Events)
-Route::get('/events/stream', [EventBusController::class, 'stream']);
+Route::middleware(['cams.auth'])->get('/events/stream', [EventBusController::class, 'stream']);
 
-// 4. CORE ADMIN ENDPOINTS
-// Phục vụ giao diện Quản lý Module, Extensions và Giám sát Health / Event Bus (/core-admin)
-Route::prefix('admin')->group(function () {
-    // Quản lý Modules (Full CRUD + Toggles)
+// 4. CORE ADMIN ENDPOINTS (Bắt buộc xác thực CAMS JWT + quyền super_admin)
+// Phục vụ giao diện Quản lý Module, Extensions và Giám sát Health / Event Bus (/admin/registry)
+Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(function () {
+    // Quản lý Modules (Full CRUD + Toggles + Secret Rotation)
     Route::get('/modules', [CoreAdminController::class, 'listModules']);
     Route::post('/modules', [CoreAdminController::class, 'storeModule']);
     Route::put('/modules/{id}', [CoreAdminController::class, 'updateModule']);
@@ -40,6 +40,7 @@ Route::prefix('admin')->group(function () {
     Route::put('/modules/{id}/toggle', [CoreAdminController::class, 'toggleModule']);
     Route::put('/modules/{id}/set-home', [CoreAdminController::class, 'setDefaultHome']);
     Route::put('/modules/{id}/unset-home', [CoreAdminController::class, 'unsetDefaultHome']);
+    Route::post('/modules/{id}/rotate-secret', [CoreAdminController::class, 'rotateSecret']);
 
     // Quản lý Extensions (Full CRUD + Toggles)
     Route::get('/extensions', [CoreAdminController::class, 'listExtensions']);

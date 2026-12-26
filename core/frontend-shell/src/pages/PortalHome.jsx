@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { CoreAuth } from '@modular-os/bridge';
 import { api } from '../api/apiClient';
 import { 
   Layers, 
@@ -19,6 +20,8 @@ import {
  * PortalHome: Màn hình Cổng thông tin Tổng (Portal Grid View)
  */
 export function PortalHome({ modules = [], defaultHomeModule = null, onRefresh }) {
+  const isSuperAdmin = CoreAuth.getUser()?.globalRole === 'super_admin';
+
   const handleUnsetHome = async (e, id) => {
     e.preventDefault();
     e.stopPropagation();
@@ -88,24 +91,26 @@ export function PortalHome({ modules = [], defaultHomeModule = null, onRefresh }
               Mở Trang Chủ Ủy Quyền <ExternalLink size={14} />
             </Link>
 
-            <button
-              onClick={(e) => handleUnsetHome(e, defaultHomeModule.id)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                padding: '0.4rem 0.85rem',
-                borderRadius: '8px',
-                background: 'rgba(239, 68, 68, 0.15)',
-                border: '1px solid rgba(239, 68, 68, 0.3)',
-                color: '#fca5a5',
-                fontSize: '0.8rem',
-                fontWeight: '600',
-                cursor: 'pointer'
-              }}
-            >
-              <XCircle size={14} /> Hủy Ủy Quyền
-            </button>
+            {isSuperAdmin && (
+              <button
+                onClick={(e) => handleUnsetHome(e, defaultHomeModule.id)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.4rem 0.85rem',
+                  borderRadius: '8px',
+                  background: 'rgba(239, 68, 68, 0.15)',
+                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                  color: '#fca5a5',
+                  fontSize: '0.8rem',
+                  fontWeight: '600',
+                  cursor: 'pointer'
+                }}
+              >
+                <XCircle size={14} /> Hủy Ủy Quyền
+              </button>
+            )}
           </div>
         </div>
       )}

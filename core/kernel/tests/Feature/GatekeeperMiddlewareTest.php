@@ -2,145 +2,202 @@
 
 namespace Tests\Feature;
 
-use Tests\TestCase;
 use App\Models\ModuleRegistry;
+use App\Models\User;
+use App\Services\JwtTokenService;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\TestCase;
 
 class GatekeeperMiddlewareTest extends TestCase
 {
     protected string $testModuleId = 'test-gatekeeper-module';
-    protected string $rawSecretKey = 'test_secret_key_123456';
+    protected string $rawSecretKey = 'mos_test_secret_key_1234567890abcdef';
     protected ?ModuleRegistry $module = null;
 
     protected function setUp(): void
     {
         parent::setUp();
+        config()->set('modular.jwt.secret', 'testing_modular_os_cams_jwt_secret_key_2026_32bytes');
 
         ModuleRegistry::where('module_id', $this->testModuleId)->delete();
 
-        // Tạo module thử nghiệm với fallback secret_key (secret_key_hash để null)
         $this->module = ModuleRegistry::create([
             'module_id' => $this->testModuleId,
             'name' => 'Gatekeeper Test Module',
-            'frontend_type' => 'federation',
+            'frontend_type' => 'iframe',
             'url' => '/modules/test/index.html',
             'remote_entry_url' => '/modules/test/index.html',
-            'secret_key' => $this->rawSecretKey,
-            'secret_key_hash' => null,
+            'secret_key_encrypted' => $this->rawSecretKey,
+            'secret_key_preview' => 'mos_test...cdef',
             'is_active' => true,
-            'requires_auth' => false
+            'requires_auth' => false,
         ]);
     }
 
     protected function tearDown(): void
     {
-        if ($this->module) {
-            $this->module->delete();
-        }
+        $this->module?->delete();
         parent::tearDown();
+    }
+
+    private function signCanonical(string $method, string $path, string $timestamp, string $nonce, string $rawBody): string
+    {
+        $canonical = strtoupper($method) . "\n{$path}\n{$timestamp}\n{$nonce}\n{$rawBody}";
+        return hash_hmac('sha256', $canonical, $this->rawSecretKey);
     }
 
     public function test_missing_module_id_rejected(): void
     {
-        $response = $this->postJson('/api/event-bus/publish', [
-            'event' => 'TEST_EVENT',
-            'payload' => ['foo' => 'bar']
-        ]);
-
-        $response->assertStatus(403)
-                 ->assertJson([
-                     'success' => false,
-                     'error_code' => 'MISSING_MODULE_ID'
-                 ]);
+        $this->postJson('/api/event-bus/publish', ['event' => 'TEST_EVENT', 'payload' => ['foo' => 'bar']])
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'MISSING_MODULE_ID']);
     }
 
     public function test_inactive_or_unknown_module_rejected(): void
     {
-        $response = $this->withHeader('X-Module-ID', 'non-existent-module')
-                         ->postJson('/api/event-bus/publish', [
-                             'event' => 'TEST_EVENT',
-                             'payload' => []
-                         ]);
+        $this->withHeader('X-Module-ID', 'non-existent-module')
+            ->postJson('/api/event-bus/publish', ['event' => 'TEST_EVENT', 'payload' => []])
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'UNAUTHORIZED_OR_INACTIVE_MODULE']);
+    }
 
-        $response->assertStatus(403)
-                 ->assertJson([
-                     'success' => false,
-                     'error_code' => 'UNAUTHORIZED_OR_INACTIVE_MODULE'
-                 ]);
+    public function test_missing_timestamp_rejected(): void
+    {
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Nonce' => Str::random(16),
+            'X-HMAC-Signature' => 'any_sig',
+        ])->postJson('/api/event-bus/publish', ['event' => 'TEST_EVENT', 'payload' => []])
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'MISSING_TIMESTAMP']);
+    }
+
+    public function test_missing_nonce_rejected(): void
+    {
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => (string) time(),
+            'X-HMAC-Signature' => 'any_sig',
+        ])->postJson('/api/event-bus/publish', ['event' => 'TEST_EVENT', 'payload' => []])
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'MISSING_OR_INVALID_NONCE']);
     }
 
     public function test_missing_hmac_signature_rejected(): void
     {
-        $response = $this->withHeader('X-Module-ID', $this->testModuleId)
-                         ->postJson('/api/event-bus/publish', [
-                             'event' => 'TEST_EVENT',
-                             'payload' => []
-                         ]);
-
-        $response->assertStatus(403)
-                 ->assertJson([
-                     'success' => false,
-                     'error_code' => 'MISSING_HMAC_SIGNATURE'
-                 ]);
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => (string) time(),
+            'X-Nonce' => Str::random(16),
+        ])->postJson('/api/event-bus/publish', ['event' => 'TEST_EVENT', 'payload' => []])
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'MISSING_HMAC_SIGNATURE']);
     }
 
-    public function test_invalid_hmac_signature_rejected(): void
+    public function test_raw_body_only_signature_rejected(): void
     {
-        $timestamp = (string) time();
-        $response = $this->withHeaders([
-            'X-Module-ID' => $this->testModuleId,
-            'X-HMAC-Signature' => 'fake_invalid_signature_hex_xyz',
-            'X-Timestamp' => $timestamp
-        ])->postJson('/api/event-bus/publish', [
-            'event' => 'TEST_EVENT',
-            'payload' => []
-        ]);
+        $data = ['event' => 'TEST_EVENT', 'payload' => []];
+        $payload = json_encode($data);
+        $rawOnlySig = hash_hmac('sha256', $payload, $this->rawSecretKey);
 
-        $response->assertStatus(403)
-                 ->assertJson([
-                     'success' => false,
-                     'error_code' => 'INVALID_HMAC_SIGNATURE'
-                 ]);
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => (string) time(),
+            'X-Nonce' => Str::random(16),
+            'X-HMAC-Signature' => $rawOnlySig,
+        ])->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'INVALID_HMAC_SIGNATURE']);
     }
 
     public function test_replay_attack_rejected_when_timestamp_skewed(): void
     {
-        $oldTimestamp = (string) (time() - 400); // Lệch quá 300s
+        $oldTimestamp = (string) (time() - 400);
+        $nonce = Str::random(16);
         $data = ['event' => 'TEST_EVENT', 'payload' => []];
         $payload = json_encode($data);
-        $sig = hash_hmac('sha256', "{$payload}:{$oldTimestamp}", $this->rawSecretKey);
+        $sig = $this->signCanonical('POST', '/api/event-bus/publish', $oldTimestamp, $nonce, $payload);
 
-        $response = $this->withHeaders([
+        $this->withHeaders([
             'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => $oldTimestamp,
+            'X-Nonce' => $nonce,
             'X-HMAC-Signature' => $sig,
-            'X-Timestamp' => $oldTimestamp
-        ])->postJson('/api/event-bus/publish', $data);
-
-        $response->assertStatus(403)
-                 ->assertJson([
-                     'success' => false,
-                     'error_code' => 'REPLAY_ATTACK_DETECTED'
-                 ]);
+        ])->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'REPLAY_ATTACK_DETECTED']);
     }
 
-    public function test_valid_hmac_signature_passes_via_fallback_to_secret_key(): void
+    public function test_valid_canonical_hmac_passes_and_reused_nonce_is_rejected(): void
     {
         $timestamp = (string) time();
+        $nonce = 'nonce_' . Str::random(16);
         $data = ['event' => 'TEST_EVENT_PASSED', 'payload' => ['status' => 'ok']];
         $payload = json_encode($data);
-        
-        // Ký bằng chuẩn @modular-os/bridge: body:timestamp
-        $signature = hash_hmac('sha256', "{$payload}:{$timestamp}", $this->rawSecretKey);
+        $signature = $this->signCanonical('POST', '/api/event-bus/publish', $timestamp, $nonce, $payload);
 
-        $response = $this->withHeaders([
+        $headers = [
             'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => $timestamp,
+            'X-Nonce' => $nonce,
             'X-HMAC-Signature' => $signature,
-            'X-Timestamp' => $timestamp
-        ])->postJson('/api/event-bus/publish', $data);
+        ];
 
-        $response->assertStatus(201)
-                 ->assertJson([
-                     'success' => true
-                 ])
-                 ->assertJsonPath('event.source_module', $this->testModuleId);
+        $this->withHeaders($headers)
+            ->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(201)
+            ->assertJson(['success' => true])
+            ->assertJsonPath('event.source_module', $this->testModuleId);
+
+        // Exact replay with same nonce must be blocked
+        $this->withHeaders($headers)
+            ->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(403)
+            ->assertJson(['success' => false, 'error_code' => 'REPLAY_NONCE_DETECTED']);
+    }
+
+    public function test_requires_auth_module_checks_valid_active_jwt(): void
+    {
+        $this->module->requires_auth = true;
+        $this->module->save();
+
+        $user = User::create([
+            'email' => 'gk-auth-test@modular-os.internal',
+            'password' => Hash::make('SecretPass123!'),
+            'display_name' => 'GK User',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        $token = app(JwtTokenService::class)->issue($user)['token'];
+        $data = ['event' => 'AUTH_EVENT', 'payload' => ['ok' => true]];
+        $payload = json_encode($data);
+
+        // Missing Authorization header
+        $ts1 = (string) time();
+        $n1 = 'nonce_' . Str::random(16);
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => $ts1,
+            'X-Nonce' => $n1,
+            'X-HMAC-Signature' => $this->signCanonical('POST', '/api/event-bus/publish', $ts1, $n1, $payload),
+        ])->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(401)
+            ->assertJson(['error_code' => 'AUTH_TOKEN_REQUIRED']);
+
+        // Valid JWT passes
+        $ts2 = (string) time();
+        $n2 = 'nonce_' . Str::random(16);
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => $ts2,
+            'X-Nonce' => $n2,
+            'X-HMAC-Signature' => $this->signCanonical('POST', '/api/event-bus/publish', $ts2, $n2, $payload),
+            'Authorization' => 'Bearer ' . $token,
+        ])->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(201);
+
+        $user->delete();
     }
 }

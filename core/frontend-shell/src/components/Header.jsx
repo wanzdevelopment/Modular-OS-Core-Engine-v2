@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { CoreAuth } from '@modular-os/bridge';
+import { api } from '../api/apiClient';
 import { NotificationBell } from '../../../extensions/notification-center/frontend/NotificationBell.jsx';
 import { Box, Sliders, LogIn, LogOut, User, LayoutGrid, ExternalLink } from 'lucide-react';
 
@@ -20,8 +21,14 @@ export function Header() {
     return () => window.removeEventListener('MODULAR_OS_AUTH_CHANGED', handleAuthChange);
   }, []);
 
-  const handleLogout = () => {
-    CoreAuth.clearToken();
+  const handleLogout = async () => {
+    try {
+      await api.post('/extensions/cams/logout');
+    } catch {
+      // Ignore network/already-expired errors during logout
+    } finally {
+      CoreAuth.clearToken();
+    }
   };
 
   const isHubActive = location.pathname === '/admin/hub' || location.pathname === '/portal';

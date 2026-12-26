@@ -1,27 +1,61 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
-import { Lock, Loader2, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Lock, Loader2, ShieldCheck, ShieldAlert } from 'lucide-react';
+
+const ALLOWED_EXTERNAL_ORIGINS = (import.meta.env.VITE_ALLOWED_MODULE_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+function isSafeModuleUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const url = rawUrl.trim();
+  if (!url || url.includes('..') || url.startsWith('//')) return false;
+
+  if (url.startsWith('/')) {
+    return /^\/modules\/[a-zA-Z0-9._/\-]+$/.test(url);
+  }
+
+  try {
+    const parsed = new URL(url, window.location.origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    return parsed.origin === window.location.origin || ALLOWED_EXTERNAL_ORIGINS.includes(parsed.origin);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * UniversalModuleLoader: Ngàm cắm đa năng (Universal UI Adapter)
- * 
- * Hỗ trợ 3 cơ chế tích hợp Micro-Frontend:
- * 1. Iframe (Sandboxed, an toàn tuyệt đối cho ứng dụng độc lập hoặc đa nguồn)
+ *
+ * Hỗ trợ 3 cơ chế tích hợp Micro-Frontend với kiểm tra origin/URL an toàn:
+ * 1. Iframe (Sandboxed, loại bỏ allow-same-origin để cô lập storage/cookie)
  * 2. Web Components (Đóng gói Shadow DOM độc lập framework)
- * 3. Vite Module Federation (Nạp bundle Javascript hiệu năng cao từ xa)
+ * 3. Vite Module Federation (Nạp bundle Javascript từ xa trong allowlist)
  */
 function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
   const { module_id, name, frontend_type, remote_entry_url, requires_auth } = moduleConfig;
   const [isLoading, setIsLoading] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(!!CoreAuth.getToken());
+  const [isAuthenticated, setIsAuthenticated] = useState(!!CoreAuth.getUser());
   const [federationComponent, setFederationComponent] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const containerRef = useRef(null);
+  const iframeRef = useRef(null);
+
+  const isUrlSafe = isSafeModuleUrl(remote_entry_url);
+
+  // Ném lỗi trong phase render để React ErrorBoundary thực sự bắt được lỗi nạp module async
+  if (loadError) {
+    throw loadError;
+  }
 
   // 1. KIỂM SOÁT BẢO MẬT & ĐỊNH DANH (CAMS Zero-Trust)
   useEffect(() => {
-    const handleAuthChange = (e) => {
-      setIsAuthenticated(!!e.detail?.token);
+    const handleAuthChange = () => {
+      setIsAuthenticated(!!CoreAuth.getUser());
     };
 
     window.addEventListener('MODULAR_OS_AUTH_CHANGED', handleAuthChange);
@@ -32,6 +66,12 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
+    setLoadError(null);
+
+    if (!isUrlSafe) {
+      setIsLoading(false);
+      return;
+    }
 
     if (requires_auth && !isAuthenticated) {
       setIsLoading(false);
@@ -42,16 +82,14 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
       try {
         if (frontend_type === 'iframe') {
           // Iframe sẽ tự kích hoạt onLoad khi hoàn tất
-          setIsLoading(false);
-        } 
-        else if (frontend_type === 'web-component') {
-          // Dynamic Web Component Script Injection
+          if (isMounted) setIsLoading(false);
+        } else if (frontend_type === 'web-component') {
           if (!document.querySelector(`script[data-module="${module_id}"]`)) {
             const script = document.createElement('script');
             script.src = remote_entry_url;
             script.async = true;
             script.dataset.module = module_id;
-            
+
             await new Promise((resolve, reject) => {
               script.onload = resolve;
               script.onerror = () => reject(new Error(`Không thể nạp Web Component script từ: ${remote_entry_url}`));
@@ -60,35 +98,18 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
           }
 
           if (isMounted) setIsLoading(false);
-        } 
-        else if (frontend_type === 'federation') {
-          // Dynamic Vite / Webpack Federation Import
-          try {
-            // Nạp remote module entry dynamically
-            const remoteModule = await import(/* @vite-ignore */ remote_entry_url);
-            const Component = remoteModule.default || remoteModule;
-            if (isMounted) {
-              setFederationComponent(() => Component);
-              setIsLoading(false);
-            }
-          } catch (err) {
-            console.warn(`Dynamic federation fallback for ${module_id}:`, err);
-            // Giả lập Component nếu môi trường dev đang chạy độc lập
-            if (isMounted) {
-              setFederationComponent(() => () => (
-                <div style={{ padding: '2rem', textAlign: 'center', color: '#818cf8' }}>
-                  <h3>Đang kết nối Vite Federation remote entry: {remote_entry_url}</h3>
-                </div>
-              ));
-              setIsLoading(false);
-            }
+        } else if (frontend_type === 'federation') {
+          const remoteModule = await import(/* @vite-ignore */ remote_entry_url);
+          const Component = remoteModule.default || remoteModule;
+          if (isMounted) {
+            setFederationComponent(() => Component);
+            setIsLoading(false);
           }
         }
       } catch (err) {
         if (isMounted) {
           setIsLoading(false);
-          // Ném lỗi để ErrorBoundary kích hoạt Auto Kill-Switch
-          throw err;
+          setLoadError(err instanceof Error ? err : new Error(String(err)));
         }
       }
     };
@@ -98,13 +119,16 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
     return () => {
       isMounted = false;
     };
-  }, [module_id, frontend_type, remote_entry_url, requires_auth, isAuthenticated]);
+  }, [module_id, frontend_type, remote_entry_url, requires_auth, isAuthenticated, isUrlSafe]);
 
-  // CẦU NỐI POSTMESSAGE CHO IFRAME (Relay vào Redis / Shell Bus)
+  // 3. CẦU NỐI POSTMESSAGE CHO IFRAME (Kiểm tra chính xác event.source)
   useEffect(() => {
     if (frontend_type !== 'iframe') return;
 
     const handleIframeBridge = (event) => {
+      const iframeWindow = iframeRef.current?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) return;
+
       if (event.data?.type === 'MODULAR_OS_REQUIRE_LOGIN') {
         CoreAuth.requireLogin();
       }
@@ -113,6 +137,47 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
     window.addEventListener('message', handleIframeBridge);
     return () => window.removeEventListener('message', handleIframeBridge);
   }, [frontend_type]);
+
+  // Chặn URL không hợp lệ hoặc nằm ngoài allowlist
+  if (!isUrlSafe) {
+    return (
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: '60vh',
+        padding: '2rem'
+      }}>
+        <div style={{
+          maxWidth: '520px',
+          width: '100%',
+          background: 'rgba(17, 24, 39, 0.85)',
+          border: '1px solid rgba(239, 68, 68, 0.35)',
+          borderRadius: '16px',
+          padding: '2rem',
+          textAlign: 'center'
+        }}>
+          <div style={{
+            display: 'inline-flex',
+            padding: '14px',
+            borderRadius: '50%',
+            background: 'rgba(239, 68, 68, 0.12)',
+            color: '#f87171',
+            marginBottom: '1rem'
+          }}>
+            <ShieldAlert size={36} />
+          </div>
+          <h3 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '0.5rem', color: '#fca5a5' }}>
+            Đã chặn nạp Module vì lý do bảo mật
+          </h3>
+          <p style={{ color: '#94a3b8', fontSize: '0.9rem', lineHeight: '1.5' }}>
+            Đường dẫn nạp của module <strong style={{ color: '#e2e8f0' }}>{name}</strong> không hợp lệ hoặc nằm ngoài danh sách origin được phép.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   // Nếu module yêu cầu auth mà chưa đăng nhập -> Chặn và hiển thị yêu cầu
   if (requires_auth && !isAuthenticated) {
@@ -199,12 +264,14 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
         </div>
       )}
 
-      {/* 1. NGÀM IFRAME */}
+      {/* 1. NGÀM IFRAME (Sandboxed strict: không cấp allow-same-origin) */}
       {frontend_type === 'iframe' && (
         <iframe
+          ref={iframeRef}
           src={remote_entry_url}
           title={name}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          sandbox="allow-scripts allow-forms allow-popups"
+          referrerPolicy="no-referrer"
           style={{
             width: '100%',
             height: fullscreen ? '100vh' : '85vh',
@@ -217,12 +284,10 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
         />
       )}
 
-      {/* 2. NGÀM WEB COMPONENT */}
+      {/* 2. NGÀM WEB COMPONENT (Không truyền JWT thô qua DOM attribute) */}
       {frontend_type === 'web-component' && (
         <div ref={containerRef} style={{ width: '100%', minHeight: fullscreen ? '100vh' : '75vh' }}>
-          {/* Tự động render custom element dựa theo module_id */}
           {React.createElement(`modular-${module_id}`, {
-            'data-token': CoreAuth.getToken() || '',
             'data-module-id': module_id
           })}
         </div>
@@ -243,7 +308,6 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
 
 /**
  * UniversalModuleLoader xuất xưởng đã bọc ErrorBoundary
- * Kích hoạt Kill-Switch mềm nếu có lỗi
  */
 export function UniversalModuleLoader({ moduleConfig, fullscreen = false }) {
   if (!moduleConfig) return null;
@@ -254,4 +318,3 @@ export function UniversalModuleLoader({ moduleConfig, fullscreen = false }) {
     </ErrorBoundary>
   );
 }
-

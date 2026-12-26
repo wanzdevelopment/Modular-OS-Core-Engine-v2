@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\ModuleRegistry;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 
 /**
@@ -55,15 +56,17 @@ class ModuleRegistryController extends Controller
         try {
             DB::connection()->getPdo();
             $status['database'] = 'connected';
-        } catch (\Exception $e) {
-            $status['database'] = 'error: ' . $e->getMessage();
+        } catch (\Throwable $e) {
+            Log::error('Health check database error: ' . $e->getMessage());
+            $status['database'] = config('app.debug') ? 'error: ' . $e->getMessage() : 'error';
         }
 
         try {
             Redis::ping();
             $status['redis'] = 'connected';
-        } catch (\Exception $e) {
-            $status['redis'] = 'error: ' . $e->getMessage();
+        } catch (\Throwable $e) {
+            Log::error('Health check redis error: ' . $e->getMessage());
+            $status['redis'] = config('app.debug') ? 'error: ' . $e->getMessage() : 'error';
         }
 
         $isOk = $status['database'] === 'connected' && $status['redis'] === 'connected';

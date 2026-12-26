@@ -50,6 +50,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [editingModule, setEditingModule] = useState(null);
   const [showCredentialsModal, setShowCredentialsModal] = useState(false);
   const [credentialsModule, setCredentialsModule] = useState(null);
+  const [issuedSecret, setIssuedSecret] = useState(null);
   const [copiedField, setCopiedField] = useState(null);
 
   // Helper: Sinh chuỗi bảo mật ngẫu nhiên 32 ký tự (Hex)
@@ -71,9 +72,9 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [moduleForm, setModuleForm] = useState({
     module_id: '',
     name: '',
-    frontend_type: 'federation',
+    frontend_type: 'iframe',
     remote_entry_url: '',
-    secret_key_hash: generateRandomSecret(),
+    secret_key: '',
     requires_auth: false,
     is_default_home: false
   });
@@ -81,9 +82,9 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   // Form State: Edit Module
   const [editModuleForm, setEditModuleForm] = useState({
     name: '',
-    frontend_type: 'federation',
+    frontend_type: 'iframe',
     remote_entry_url: '',
-    secret_key_hash: '',
+    secret_key: '',
     requires_auth: false
   });
 
@@ -202,18 +203,25 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     e.preventDefault();
     setActionLoading('create-module');
     try {
-      const res = await api.post('/admin/modules', moduleForm);
+      const payload = { ...moduleForm };
+      if (!payload.secret_key) delete payload.secret_key;
+      const res = await api.post('/admin/modules', payload);
       notifyChange(res.message);
       setShowAddModuleModal(false);
       setModuleForm({
         module_id: '',
         name: '',
-        frontend_type: 'federation',
+        frontend_type: 'iframe',
         remote_entry_url: '',
-        secret_key_hash: generateRandomSecret(),
+        secret_key: '',
         requires_auth: false,
         is_default_home: false
       });
+      if (res.module && res.issued_secret) {
+        setCredentialsModule(res.module);
+        setIssuedSecret(res.issued_secret);
+        setShowCredentialsModal(true);
+      }
     } catch (err) {
       alert('Lỗi đăng ký module: ' + err.message);
     } finally {
@@ -225,9 +233,9 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     setEditingModule(mod);
     setEditModuleForm({
       name: mod.name || '',
-      frontend_type: mod.frontend_type || 'federation',
+      frontend_type: mod.frontend_type || 'iframe',
       remote_entry_url: mod.remote_entry_url || mod.url || '',
-      secret_key_hash: mod.secret_key || mod.secret_key_hash || '',
+      secret_key: '',
       requires_auth: Boolean(mod.requires_auth)
     });
     setShowEditModuleModal(true);
@@ -238,10 +246,17 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     if (!editingModule) return;
     setActionLoading(`edit-mod-${editingModule.id}`);
     try {
-      const res = await api.put(`/admin/modules/${editingModule.id}`, editModuleForm);
+      const payload = { ...editModuleForm };
+      if (!payload.secret_key) delete payload.secret_key;
+      const res = await api.put(`/admin/modules/${editingModule.id}`, payload);
       notifyChange(res.message);
       setShowEditModuleModal(false);
       setEditingModule(null);
+      if (res.module && res.issued_secret) {
+        setCredentialsModule(res.module);
+        setIssuedSecret(res.issued_secret);
+        setShowCredentialsModal(true);
+      }
     } catch (err) {
       alert('Lỗi cập nhật module: ' + err.message);
     } finally {
@@ -249,8 +264,26 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     }
   };
 
+  const handleRotateSecret = async (mod) => {
+    if (!mod) return;
+    if (!window.confirm(`Xoay khóa HMAC mới cho module [${mod.name}]? Khóa cũ sẽ lập tức hết hiệu lực.`)) return;
+    setActionLoading(`rotate-mod-${mod.id}`);
+    try {
+      const res = await api.post(`/admin/modules/${mod.id}/rotate-secret`);
+      notifyChange(res.message);
+      setCredentialsModule(res.module || mod);
+      setIssuedSecret(res.issued_secret || null);
+      setShowCredentialsModal(true);
+    } catch (err) {
+      alert('Lỗi xoay khóa: ' + err.message);
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const handleOpenCredentials = (mod) => {
     setCredentialsModule(mod);
+    setIssuedSecret(null);
     setShowCredentialsModal(true);
   };
 
@@ -547,7 +580,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '0.3rem' }}>
                           <Key size={11} color="#10b981" />
                           <span style={{ fontSize: '0.7rem', color: '#94a3b8', fontFamily: 'monospace' }}>
-                            Secret: {m.secret_key ? `${m.secret_key.slice(0, 10)}...` : 'N/A'}
+                            Secret: {m.secret_key_preview || (m.has_secret ? '********' : 'N/A')}
                           </span>
                         </div>
                       </td>
@@ -1067,7 +1100,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                     </label>
                     <button
                       type="button"
-                      onClick={() => setModuleForm({ ...moduleForm, secret_key_hash: generateRandomSecret() })}
+                      onClick={() => setModuleForm({ ...moduleForm, secret_key: generateRandomSecret() })}
                       style={{
                         background: 'transparent',
                         border: 'none',
@@ -1085,10 +1118,9 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                   </div>
                   <input
                     type="text"
-                    required
-                    placeholder="secret_key_abc123"
-                    value={moduleForm.secret_key_hash}
-                    onChange={(e) => setModuleForm({ ...moduleForm, secret_key_hash: e.target.value })}
+                    placeholder="Để trống để server tự sinh khóa an toàn"
+                    value={moduleForm.secret_key}
+                    onChange={(e) => setModuleForm({ ...moduleForm, secret_key: e.target.value })}
                     style={{ width: '100%', padding: '0.65rem 0.85rem', background: 'rgba(30, 41, 59, 0.6)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '8px', color: '#fff', fontSize: '0.85rem', boxSizing: 'border-box' }}
                   />
                 </div>
@@ -1329,7 +1361,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                     </label>
                     <button
                       type="button"
-                      onClick={() => setEditModuleForm({ ...editModuleForm, secret_key_hash: generateRandomSecret() })}
+                      onClick={() => setEditModuleForm({ ...editModuleForm, secret_key: generateRandomSecret() })}
                       style={{
                         background: 'transparent',
                         border: 'none',
@@ -1347,9 +1379,9 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                   </div>
                   <input
                     type="text"
-                    required
-                    value={editModuleForm.secret_key_hash}
-                    onChange={(e) => setEditModuleForm({ ...editModuleForm, secret_key_hash: e.target.value })}
+                    placeholder="Để trống để giữ nguyên khóa hiện tại"
+                    value={editModuleForm.secret_key}
+                    onChange={(e) => setEditModuleForm({ ...editModuleForm, secret_key: e.target.value })}
                     style={{ width: '100%', padding: '0.65rem 0.85rem', background: 'rgba(30, 41, 59, 0.6)', border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: '8px', color: '#fff', fontSize: '0.85rem', boxSizing: 'border-box' }}
                   />
                 </div>
@@ -1446,7 +1478,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
             position: 'relative'
           }}>
             <button
-              onClick={() => { setShowCredentialsModal(false); setCredentialsModule(null); }}
+              onClick={() => { setShowCredentialsModal(false); setCredentialsModule(null); setIssuedSecret(null); }}
               style={{ position: 'absolute', top: '1.25rem', right: '1.25rem', background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
             >
               <X size={20} />
@@ -1486,21 +1518,39 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                 <code style={{ fontSize: '0.9rem', color: '#6ee7b7', fontWeight: '700' }}>{credentialsModule.module_id}</code>
               </div>
 
-              {/* Field 2: Secret Key */}
-              <div style={{ background: 'rgba(15, 23, 42, 0.9)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '10px', padding: '0.75rem 1rem' }}>
+              {/* Field 2: Secret Key (One-time display or masked preview) */}
+              <div style={{ background: 'rgba(15, 23, 42, 0.9)', border: issuedSecret ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '10px', padding: '0.75rem 1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#94a3b8', textTransform: 'uppercase' }}>HMAC Secret Key (Khóa bí mật)</span>
-                  <button
-                    onClick={() => copyToClipboard(credentialsModule.secret_key || credentialsModule.secret_key_hash, 'secret_key')}
-                    style={{ background: 'transparent', border: 'none', color: copiedField === 'secret_key' ? '#34d399' : '#818cf8', fontSize: '0.75rem', fontWeight: '600', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
-                  >
-                    {copiedField === 'secret_key' ? <Check size={13} /> : <Copy size={13} />}
-                    {copiedField === 'secret_key' ? 'Đã sao chép!' : 'Sao chép'}
-                  </button>
+                  <span style={{ fontSize: '0.75rem', fontWeight: '700', color: '#94a3b8', textTransform: 'uppercase' }}>
+                    {issuedSecret ? 'HMAC Secret Key (CHỈ HIỂN THỊ 1 LẦN)' : 'HMAC Secret Key (Đã mã hóa)'}
+                  </span>
+                  <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+                    {issuedSecret && (
+                      <button
+                        onClick={() => copyToClipboard(issuedSecret, 'secret_key')}
+                        style={{ background: 'transparent', border: 'none', color: copiedField === 'secret_key' ? '#34d399' : '#818cf8', fontSize: '0.75rem', fontWeight: '600', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                      >
+                        {copiedField === 'secret_key' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedField === 'secret_key' ? 'Đã sao chép!' : 'Sao chép'}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleRotateSecret(credentialsModule)}
+                      disabled={actionLoading === `rotate-mod-${credentialsModule.id}`}
+                      style={{ background: 'transparent', border: 'none', color: '#f59e0b', fontSize: '0.75rem', fontWeight: '600', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                    >
+                      <RefreshCw size={12} /> {actionLoading === `rotate-mod-${credentialsModule.id}` ? 'Đang xoay...' : 'Xoay khóa'}
+                    </button>
+                  </div>
                 </div>
-                <code style={{ fontSize: '0.9rem', color: '#fbbf24', fontWeight: '700', wordBreak: 'break-all' }}>
-                  {credentialsModule.secret_key || credentialsModule.secret_key_hash || '(Chưa cấu hình)'}
+                <code style={{ fontSize: '0.9rem', color: issuedSecret ? '#fbbf24' : '#94a3b8', fontWeight: '700', wordBreak: 'break-all' }}>
+                  {issuedSecret || credentialsModule.secret_key_preview || '(Đã mã hóa - nhấn Xoay khóa để cấp khóa mới)'}
                 </code>
+                {issuedSecret && (
+                  <p style={{ margin: '0.4rem 0 0', fontSize: '0.75rem', color: '#fbbf24' }}>
+                    Hãy lưu khóa này vào biến môi trường Backend của module ngay bây giờ. Sau khi đóng cửa sổ này, khóa sẽ không hiển thị lại.
+                  </p>
+                )}
               </div>
 
               {/* Field 3: Remote Entry URL */}
@@ -1529,12 +1579,17 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
                 </span>
                 <button
                   onClick={() => copyToClipboard(`const crypto = require('crypto');
-const timestamp = Date.now();
+const method = 'POST';
+const path = '/api/event-bus/publish';
+const timestamp = Date.now().toString();
+const nonce = crypto.randomUUID();
 const payloadStr = JSON.stringify(body);
-const signature = crypto.createHmac('sha256', '${credentialsModule.secret_key || credentialsModule.secret_key_hash}').update(timestamp + '.' + payloadStr).digest('hex');
+const canonical = [method, path, timestamp, nonce, payloadStr].join('\\n');
+const signature = crypto.createHmac('sha256', process.env.MODULE_SECRET).update(canonical).digest('hex');
 // Headers:
 // 'X-Module-ID': '${credentialsModule.module_id}',
 // 'X-Timestamp': timestamp,
+// 'X-Nonce': nonce,
 // 'X-HMAC-Signature': signature`, 'code')}
                   style={{ background: 'transparent', border: 'none', color: copiedField === 'code' ? '#34d399' : '#94a3b8', fontSize: '0.7rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
                 >
@@ -1543,17 +1598,18 @@ const signature = crypto.createHmac('sha256', '${credentialsModule.secret_key ||
                 </button>
               </div>
               <pre style={{ margin: 0, fontSize: '0.75rem', color: '#a7f3d0', fontFamily: 'monospace', overflowX: 'auto', lineHeight: '1.4' }}>
-{`const timestamp = Date.now();
-const payloadStr = JSON.stringify(body);
-const signature = crypto.createHmac('sha256', secretKey)
-  .update(timestamp + '.' + payloadStr)
+{`const timestamp = Date.now().toString();
+const nonce = crypto.randomUUID();
+const canonical = ['POST', '/api/event-bus/publish', timestamp, nonce, payloadStr].join('\\n');
+const signature = crypto.createHmac('sha256', process.env.MODULE_SECRET)
+  .update(canonical)
   .digest('hex');`}
               </pre>
             </div>
 
             <div style={{ marginTop: '1.25rem', textAlign: 'right' }}>
               <button
-                onClick={() => { setShowCredentialsModal(false); setCredentialsModule(null); }}
+                onClick={() => { setShowCredentialsModal(false); setCredentialsModule(null); setIssuedSecret(null); }}
                 style={{
                   padding: '0.65rem 1.5rem',
                   background: '#10b981',

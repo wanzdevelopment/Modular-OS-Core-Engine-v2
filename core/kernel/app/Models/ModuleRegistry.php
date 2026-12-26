@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -17,6 +18,8 @@ class ModuleRegistry extends Model
         'frontend_type',
         'remote_entry_url',
         'url',
+        'secret_key_encrypted',
+        'secret_key_preview',
         'secret_key_hash',
         'secret_key',
         'is_active',
@@ -24,15 +27,22 @@ class ModuleRegistry extends Model
         'requires_auth',
     ];
 
+    protected $hidden = [
+        'secret_key',
+        'secret_key_hash',
+        'secret_key_encrypted',
+    ];
+
     protected $casts = [
         'is_active' => 'boolean',
         'is_default_home' => 'boolean',
         'requires_auth' => 'boolean',
+        'secret_key_encrypted' => 'encrypted',
     ];
 
     protected $appends = [
         'url',
-        'secret_key'
+        'has_secret',
     ];
 
     /**
@@ -43,13 +53,12 @@ class ModuleRegistry extends Model
         return $query->where('is_active', true);
     }
 
-    // Accessors & Mutators for compatibility between (url <-> remote_entry_url) and (secret_key <-> secret_key_hash)
-    public function getUrlAttribute()
+    public function getUrlAttribute(): string
     {
-        return $this->attributes['url'] ?? $this->attributes['remote_entry_url'] ?? '';
+        return (string) ($this->attributes['url'] ?? $this->attributes['remote_entry_url'] ?? '');
     }
 
-    public function setUrlAttribute($value)
+    public function setUrlAttribute($value): void
     {
         $this->attributes['url'] = $value;
         if (!isset($this->attributes['remote_entry_url']) || empty($this->attributes['remote_entry_url'])) {
@@ -57,16 +66,21 @@ class ModuleRegistry extends Model
         }
     }
 
-    public function getSecretKeyAttribute()
+    public function getHasSecretAttribute(): bool
     {
-        return $this->attributes['secret_key'] ?? $this->attributes['secret_key_hash'] ?? '';
+        return !empty($this->attributes['secret_key_encrypted']);
     }
 
-    public function setSecretKeyAttribute($value)
+    /**
+     * Decrypt the module HMAC secret for server-side signature verification only.
+     */
+    public function getDecryptedSecret(): ?string
     {
-        $this->attributes['secret_key'] = $value;
-        if (!isset($this->attributes['secret_key_hash']) || empty($this->attributes['secret_key_hash'])) {
-            $this->attributes['secret_key_hash'] = $value;
+        try {
+            $secret = $this->secret_key_encrypted;
+            return is_string($secret) && $secret !== '' ? $secret : null;
+        } catch (DecryptException) {
+            return null;
         }
     }
 }

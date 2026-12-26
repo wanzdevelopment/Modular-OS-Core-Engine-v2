@@ -2,128 +2,159 @@
 
 namespace Tests\Feature;
 
-use Tests\TestCase;
 use App\Models\User;
+use App\Services\JwtTokenService;
 use Illuminate\Support\Facades\Hash;
-use Firebase\JWT\JWT;
-use Firebase\JWT\Key;
+use Tests\TestCase;
 
 class CamsAuthControllerTest extends TestCase
 {
     protected function setUp(): void
     {
         parent::setUp();
-        // Xóa sạch user admin mẫu trước mỗi bài test để kiểm tra auto-bootstrap
+        config()->set('modular.jwt.secret', 'testing_modular_os_cams_jwt_secret_key_2026_32bytes');
+        config()->set('modular.cams.superadmin_enabled', false);
+        config()->set('modular.cams.superadmin_password', '');
         User::where('email', 'admin@modular-os.internal')->delete();
+        User::where('email', 'testuser@modular-os.internal')->delete();
+        User::where('email', 'banned@modular-os.internal')->delete();
     }
 
-    /**
-     * Kiểm tra cơ chế Guard bảo vệ: Không tự động tạo super admin khi CAMS_SUPERADMIN_ENABLED=false
-     */
-    public function test_superadmin_auto_creation_blocked_when_env_disabled(): void
+    public function test_superadmin_auto_creation_blocked_when_config_disabled(): void
     {
-        putenv('CAMS_SUPERADMIN_ENABLED=false');
-        $_ENV['CAMS_SUPERADMIN_ENABLED'] = 'false';
-
         $response = $this->postJson('/api/extensions/cams/login', [
             'email' => 'admin@modular-os.internal',
-            'password' => 'admin123'
+            'password' => 'StrongPassword123!',
         ]);
 
         $response->assertStatus(401)
-                 ->assertJson([
-                     'success' => false,
-                     'message' => 'Email hoặc mật khẩu không chính xác.'
-                 ]);
+            ->assertJson([
+                'success' => false,
+                'message' => 'Email hoặc mật khẩu không chính xác.',
+            ]);
 
         $this->assertDatabaseMissing('users', [
-            'email' => 'admin@modular-os.internal'
+            'email' => 'admin@modular-os.internal',
         ]);
     }
 
-    /**
-     * Kiểm tra tự động tạo super admin và phát hành JWT khi CAMS_SUPERADMIN_ENABLED=true
-     */
-    public function test_superadmin_auto_creation_and_jwt_generation_when_env_enabled(): void
+    public function test_superadmin_auto_creation_blocked_when_password_empty(): void
     {
-        putenv('CAMS_SUPERADMIN_ENABLED=true');
-        $_ENV['CAMS_SUPERADMIN_ENABLED'] = 'true';
-        putenv('CAMS_SUPERADMIN_PASSWORD=admin123');
-        $_ENV['CAMS_SUPERADMIN_PASSWORD'] = 'admin123';
+        config()->set('modular.cams.superadmin_enabled', true);
+        config()->set('modular.cams.superadmin_password', '');
 
         $response = $this->postJson('/api/extensions/cams/login', [
             'email' => 'admin@modular-os.internal',
-            'password' => 'admin123'
+            'password' => 'admin123',
+        ]);
+
+        $response->assertStatus(401);
+        $this->assertDatabaseMissing('users', [
+            'email' => 'admin@modular-os.internal',
+        ]);
+    }
+
+    public function test_superadmin_auto_creation_and_jwt_generation_when_enabled(): void
+    {
+        config()->set('modular.cams.superadmin_enabled', true);
+        config()->set('modular.cams.superadmin_password', 'VeryStrongBootstrapPass#2026');
+
+        $response = $this->postJson('/api/extensions/cams/login', [
+            'email' => 'admin@modular-os.internal',
+            'password' => 'VeryStrongBootstrapPass#2026',
         ]);
 
         $response->assertStatus(200)
-                 ->assertJson([
-                     'success' => true,
-                     'expires_in' => 28800
-                 ])
-                 ->assertJsonStructure([
-                     'token',
-                     'user' => [
-                         'id',
-                         'uuid',
-                         'email',
-                         'displayName',
-                         'globalRole'
-                     ]
-                 ]);
+            ->assertJson([
+                'success' => true,
+                'expires_in' => 28800,
+            ])
+            ->assertJsonStructure([
+                'token',
+                'user' => ['id', 'uuid', 'email', 'displayName', 'globalRole'],
+            ]);
 
-        // Xác minh JWT token hợp lệ và chứa đúng claims exp (8h), iat, role
         $token = $response->json('token');
-        $jwtSecret = env('JWT_SECRET', 'testing_modular_os_cams_jwt_secret_xyz123');
-        $decoded = JWT::decode($token, new Key($jwtSecret, 'HS256'));
+        $jwt = app(JwtTokenService::class);
+        $decoded = $jwt->decode($token);
 
         $this->assertEquals((string) $response->json('user.id'), (string) $decoded->sub);
         $this->assertEquals('super_admin', $decoded->role);
-        $this->assertNotNull($decoded->iat);
-        $this->assertNotNull($decoded->exp);
+        $this->assertEquals(config('modular.jwt.issuer'), $decoded->iss);
+        $this->assertNotEmpty($decoded->jti);
         $this->assertEquals(28800, $decoded->exp - $decoded->iat);
     }
 
-    /**
-     * Kiểm tra endpoint /me với Bearer Token
-     */
-    public function test_cams_me_endpoint_with_valid_and_missing_token(): void
+    public function test_cams_me_and_logout_revocation(): void
     {
-        // 1. Thất bại nếu không có token
-        $resNoAuth = $this->getJson('/api/extensions/cams/me');
-        $resNoAuth->assertStatus(401);
+        $this->getJson('/api/extensions/cams/me')->assertStatus(401);
 
-        // 2. Tạo user test
         $user = User::create([
             'email' => 'testuser@modular-os.internal',
-            'password' => Hash::make('secret123'),
+            'password' => Hash::make('secret12345'),
             'display_name' => 'Tester',
             'global_role' => 'user',
-            'status' => 'active'
+            'status' => 'active',
         ]);
 
-        $jwtSecret = env('JWT_SECRET', 'testing_modular_os_cams_jwt_secret_xyz123');
-        $token = JWT::encode([
-            'sub' => (string) $user->id,
-            'user_id' => $user->id,
-            'role' => 'user',
-            'iat' => time(),
-            'exp' => time() + 3600
-        ], $jwtSecret, 'HS256');
+        $issued = app(JwtTokenService::class)->issue($user);
 
-        $resAuth = $this->withHeader('Authorization', 'Bearer ' . $token)
-                        ->getJson('/api/extensions/cams/me');
+        $this->withHeader('Authorization', 'Bearer ' . $issued['token'])
+            ->getJson('/api/extensions/cams/me')
+            ->assertStatus(200)
+            ->assertJson([
+                'success' => true,
+                'user' => [
+                    'email' => 'testuser@modular-os.internal',
+                    'displayName' => 'Tester',
+                ],
+            ]);
 
-        $resAuth->assertStatus(200)
-                ->assertJson([
-                    'success' => true,
-                    'user' => [
-                        'email' => 'testuser@modular-os.internal',
-                        'displayName' => 'Tester'
-                    ]
-                ]);
+        $this->withHeader('Authorization', 'Bearer ' . $issued['token'])
+            ->postJson('/api/extensions/cams/logout')
+            ->assertStatus(200)
+            ->assertJson(['success' => true]);
+
+        $this->withHeader('Authorization', 'Bearer ' . $issued['token'])
+            ->getJson('/api/extensions/cams/me')
+            ->assertStatus(401);
 
         $user->delete();
     }
-}
 
+    public function test_update_profile_rejects_banned_user_and_invalid_avatar_scheme(): void
+    {
+        $banned = User::create([
+            'email' => 'banned@modular-os.internal',
+            'password' => Hash::make('secret12345'),
+            'display_name' => 'Banned User',
+            'global_role' => 'user',
+            'status' => 'banned',
+        ]);
+
+        $bannedToken = app(JwtTokenService::class)->issue($banned)['token'];
+
+        $this->withHeader('Authorization', 'Bearer ' . $bannedToken)
+            ->postJson('/api/extensions/cams/profile/update', ['displayName' => 'Hacked'])
+            ->assertStatus(401);
+
+        $active = User::create([
+            'email' => 'testuser@modular-os.internal',
+            'password' => Hash::make('secret12345'),
+            'display_name' => 'Active User',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        $activeToken = app(JwtTokenService::class)->issue($active)['token'];
+
+        $this->withHeader('Authorization', 'Bearer ' . $activeToken)
+            ->postJson('/api/extensions/cams/profile/update', [
+                'avatar' => 'javascript:alert(1)',
+            ])
+            ->assertStatus(422);
+
+        $banned->delete();
+        $active->delete();
+    }
+}

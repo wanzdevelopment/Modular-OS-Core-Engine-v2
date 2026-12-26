@@ -2,16 +2,16 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\ModuleRegistry;
 use App\Models\ExtensionRegistry;
+use App\Models\ModuleRegistry;
 use App\Services\EventBusService;
+use Closure;
+use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Illuminate\Support\Str;
 
 /**
  * CoreAdminController: Quản trị hạt nhân Lõi Microkernel (Modular-OS)
- * Xử lý toàn bộ thao tác CRUD và Toggle trạng thái cho Modules & Extensions.
+ * Yêu cầu middleware cams.auth + role:super_admin.
  */
 class CoreAdminController extends Controller
 {
@@ -23,7 +23,72 @@ class CoreAdminController extends Controller
     }
 
     // =========================================================================
-    // 1. MODULES REGISTRY CRUD & TOGGLE
+    // HELPERS
+    // =========================================================================
+
+    private function generateModuleSecret(): string
+    {
+        return 'mos_' . bin2hex(random_bytes(24));
+    }
+
+    private function makeSecretPreview(string $secret): string
+    {
+        if (strlen($secret) <= 12) {
+            return str_repeat('*', strlen($secret));
+        }
+
+        return substr($secret, 0, 8) . '...' . substr($secret, -4);
+    }
+
+    /**
+     * Strictly validate remote_entry_url to prevent javascript:/data: XSS and untrusted remote loads.
+     */
+    private function validateSafeEntryUrl(string $attribute, mixed $value, Closure $fail): void
+    {
+        if (!is_string($value) || trim($value) === '') {
+            $fail("Trường {$attribute} không hợp lệ.");
+            return;
+        }
+
+        $url = trim($value);
+
+        // Reject control characters, path traversal, or protocol-relative URLs.
+        if (preg_match('/[\x00-\x1F\x7F]/', $url) || str_contains($url, '..') || str_starts_with($url, '//')) {
+            $fail("Đường dẫn {$attribute} chứa ký tự hoặc cấu trúc không an toàn.");
+            return;
+        }
+
+        // Allow safe same-origin static module paths.
+        if (str_starts_with($url, '/')) {
+            if (!preg_match('#^/modules/[a-zA-Z0-9._/\-]+$#', $url)) {
+                $fail("Đường dẫn tương đối {$attribute} phải bắt đầu bằng /modules/ và chỉ chứa ký tự hợp lệ.");
+            }
+            return;
+        }
+
+        // Absolute URLs must use http/https and match ALLOWED_MODULE_ORIGINS.
+        $parts = parse_url($url);
+        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+            $fail("Đường dẫn {$attribute} không hợp lệ.");
+            return;
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            $fail("Scheme [{$scheme}] không được phép trong {$attribute}.");
+            return;
+        }
+
+        $origin = $scheme . '://' . strtolower($parts['host']) . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        $allowedOrigins = config('modular.security.allowed_module_origins', []);
+
+        if (!in_array($origin, $allowedOrigins, true)) {
+            $fail("Origin [{$origin}] không nằm trong danh sách ALLOWED_MODULE_ORIGINS.");
+        }
+    }
+
+    // =========================================================================
+    // 1. MODULES REGISTRY CRUD, TOGGLE & SECRET ROTATION
     // =========================================================================
 
     /**
@@ -34,7 +99,7 @@ class CoreAdminController extends Controller
         $modules = ModuleRegistry::orderBy('id', 'desc')->get();
         return response()->json([
             'success' => true,
-            'modules' => $modules
+            'modules' => $modules,
         ]);
     }
 
@@ -43,35 +108,39 @@ class CoreAdminController extends Controller
      */
     public function storeModule(Request $request)
     {
+        $urlRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeEntryUrl($attribute, $value, $fail);
+
         $validated = $request->validate([
-            'module_id' => 'required|string|max:100|unique:modules_registry,module_id',
-            'name' => 'required|string|max:150',
-            'frontend_type' => 'nullable|in:federation,web-component,iframe',
-            'url' => 'nullable|string|max:500',
-            'remote_entry_url' => 'nullable|string|max:500',
-            'secret_key' => 'nullable|string|max:255',
-            'secret_key_hash' => 'nullable|string|max:255',
-            'requires_auth' => 'boolean',
-            'is_active' => 'boolean',
-            'is_default_home' => 'boolean'
+            'module_id' => ['required', 'string', 'max:100', 'regex:/^[a-z0-9][a-z0-9\-_]*$/', 'unique:modules_registry,module_id'],
+            'name' => ['required', 'string', 'max:150'],
+            'frontend_type' => ['nullable', 'in:federation,web-component,iframe'],
+            'url' => ['required_without:remote_entry_url', 'nullable', 'string', 'max:500', $urlRule],
+            'remote_entry_url' => ['required_without:url', 'nullable', 'string', 'max:500', $urlRule],
+            'secret_key' => ['nullable', 'string', 'min:16', 'max:255'],
+            'requires_auth' => ['boolean'],
+            'is_active' => ['boolean'],
+            'is_default_home' => ['boolean'],
         ]);
 
-        $url = $validated['url'] ?? $validated['remote_entry_url'] ?? '';
-        $secretKey = $validated['secret_key'] ?? $validated['secret_key_hash'] ?? Str::random(32);
+        $url = trim((string) ($validated['remote_entry_url'] ?? $validated['url'] ?? ''));
+        $plainSecret = !empty($validated['secret_key'])
+            ? (string) $validated['secret_key']
+            : $this->generateModuleSecret();
 
-        // Nếu đặt làm default home ngay từ đầu, xóa cờ của các module khác
-        if (!empty($validated['is_default_home']) && $validated['is_default_home']) {
+        if (!empty($validated['is_default_home'])) {
             ModuleRegistry::query()->update(['is_default_home' => false]);
         }
 
         $module = ModuleRegistry::create([
             'module_id' => $validated['module_id'],
             'name' => $validated['name'],
-            'frontend_type' => $validated['frontend_type'] ?? 'federation',
+            'frontend_type' => $validated['frontend_type'] ?? 'iframe',
             'url' => $url,
             'remote_entry_url' => $url,
-            'secret_key' => $secretKey,
-            'secret_key_hash' => $secretKey,
+            'secret_key_encrypted' => $plainSecret,
+            'secret_key_preview' => $this->makeSecretPreview($plainSecret),
+            'secret_key' => null,
+            'secret_key_hash' => null,
             'requires_auth' => $validated['requires_auth'] ?? false,
             'is_active' => $validated['is_active'] ?? true,
             'is_default_home' => $validated['is_default_home'] ?? false,
@@ -82,15 +151,16 @@ class CoreAdminController extends Controller
             [
                 'module_id' => $module->module_id,
                 'name' => $module->name,
-                'url' => $module->url
+                'url' => $module->url,
             ],
             'core-admin'
         );
 
         return response()->json([
             'success' => true,
-            'message' => "Module [{$module->name}] đã được đăng ký thành công vào hệ sinh thái.",
-            'module' => $module
+            'message' => "Module [{$module->name}] đã được đăng ký thành công. Hãy lưu lại khóa bí mật (chỉ hiển thị một lần).",
+            'module' => $module,
+            'issued_secret' => $plainSecret,
         ], Response::HTTP_CREATED);
     }
 
@@ -100,31 +170,45 @@ class CoreAdminController extends Controller
     public function updateModule(Request $request, $id)
     {
         $module = ModuleRegistry::findOrFail($id);
+        $urlRule = fn(string $attribute, mixed $value, Closure $fail) => $this->validateSafeEntryUrl($attribute, $value, $fail);
 
         $validated = $request->validate([
-            'name' => 'sometimes|required|string|max:150',
-            'frontend_type' => 'sometimes|required|in:federation,web-component,iframe',
-            'url' => 'sometimes|nullable|string|max:500',
-            'remote_entry_url' => 'sometimes|nullable|string|max:500',
-            'secret_key' => 'sometimes|nullable|string|max:255',
-            'secret_key_hash' => 'sometimes|nullable|string|max:255',
-            'requires_auth' => 'sometimes|boolean',
-            'is_active' => 'sometimes|boolean'
+            'name' => ['sometimes', 'required', 'string', 'max:150'],
+            'frontend_type' => ['sometimes', 'required', 'in:federation,web-component,iframe'],
+            'url' => ['sometimes', 'nullable', 'string', 'max:500', $urlRule],
+            'remote_entry_url' => ['sometimes', 'nullable', 'string', 'max:500', $urlRule],
+            'secret_key' => ['sometimes', 'nullable', 'string', 'min:16', 'max:255'],
+            'requires_auth' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
         ]);
 
-        if (isset($validated['url'])) {
-            $validated['remote_entry_url'] = $validated['url'];
-        } elseif (isset($validated['remote_entry_url'])) {
-            $validated['url'] = $validated['remote_entry_url'];
+        $updates = [];
+        foreach (['name', 'frontend_type', 'requires_auth', 'is_active'] as $field) {
+            if (array_key_exists($field, $validated)) {
+                $updates[$field] = $validated[$field];
+            }
         }
 
-        if (isset($validated['secret_key'])) {
-            $validated['secret_key_hash'] = $validated['secret_key'];
-        } elseif (isset($validated['secret_key_hash'])) {
-            $validated['secret_key'] = $validated['secret_key_hash'];
+        if (!empty($validated['remote_entry_url'])) {
+            $url = trim((string) $validated['remote_entry_url']);
+            $updates['remote_entry_url'] = $url;
+            $updates['url'] = $url;
+        } elseif (!empty($validated['url'])) {
+            $url = trim((string) $validated['url']);
+            $updates['url'] = $url;
+            $updates['remote_entry_url'] = $url;
         }
 
-        $module->update($validated);
+        $issuedSecret = null;
+        if (!empty($validated['secret_key'])) {
+            $issuedSecret = (string) $validated['secret_key'];
+            $updates['secret_key_encrypted'] = $issuedSecret;
+            $updates['secret_key_preview'] = $this->makeSecretPreview($issuedSecret);
+            $updates['secret_key'] = null;
+            $updates['secret_key_hash'] = null;
+        }
+
+        $module->update($updates);
 
         $this->eventBus->publish(
             'MODULE_UPDATED',
@@ -132,10 +216,44 @@ class CoreAdminController extends Controller
             'core-admin'
         );
 
-        return response()->json([
+        $response = [
             'success' => true,
             'message' => "Module [{$module->name}] đã được cập nhật.",
-            'module' => $module
+            'module' => $module->fresh(),
+        ];
+
+        if ($issuedSecret !== null) {
+            $response['issued_secret'] = $issuedSecret;
+        }
+
+        return response()->json($response);
+    }
+
+    /**
+     * POST /api/admin/modules/{id}/rotate-secret
+     */
+    public function rotateSecret($id)
+    {
+        $module = ModuleRegistry::findOrFail($id);
+        $newSecret = $this->generateModuleSecret();
+
+        $module->secret_key_encrypted = $newSecret;
+        $module->secret_key_preview = $this->makeSecretPreview($newSecret);
+        $module->secret_key = null;
+        $module->secret_key_hash = null;
+        $module->save();
+
+        $this->eventBus->publish(
+            'MODULE_SECRET_ROTATED',
+            ['module_id' => $module->module_id],
+            'core-admin'
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => "Đã xoay khóa bí mật cho module [{$module->name}]. Hãy lưu lại khóa mới ngay.",
+            'module' => $module,
+            'issued_secret' => $newSecret,
         ]);
     }
 
@@ -158,7 +276,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Module [{$moduleName}] đã được gỡ bỏ khỏi hệ sinh thái."
+            'message' => "Module [{$moduleName}] đã được gỡ bỏ khỏi hệ sinh thái.",
         ]);
     }
 
@@ -180,7 +298,7 @@ class CoreAdminController extends Controller
             'MODULE_STATUS_CHANGED',
             [
                 'module_id' => $module->module_id,
-                'is_active' => $module->is_active
+                'is_active' => $module->is_active,
             ],
             'core-admin'
         );
@@ -188,7 +306,7 @@ class CoreAdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Module [{$module->name}] hiện đang " . ($module->is_active ? 'BẬT' : 'TẮT'),
-            'module' => $module
+            'module' => $module,
         ]);
     }
 
@@ -202,7 +320,7 @@ class CoreAdminController extends Controller
         if (!$targetModule->is_active) {
             return response()->json([
                 'success' => false,
-                'message' => 'Không thể đặt module đã bị tắt làm Trang chủ.'
+                'message' => 'Không thể đặt module đã bị tắt làm Trang chủ.',
             ], Response::HTTP_BAD_REQUEST);
         }
 
@@ -220,7 +338,7 @@ class CoreAdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Đã đặt module [{$targetModule->name}] làm Trang chủ mặc định.",
-            'module' => $targetModule
+            'module' => $targetModule,
         ]);
     }
 
@@ -241,8 +359,8 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Đã hủy Trang chủ riêng. Hệ thống trở về Cổng tổng Portal Hub.",
-            'module' => $targetModule
+            'message' => 'Đã hủy Trang chủ riêng. Hệ thống trở về Cổng tổng Portal Hub.',
+            'module' => $targetModule,
         ]);
     }
 
@@ -258,7 +376,7 @@ class CoreAdminController extends Controller
         $extensions = ExtensionRegistry::orderBy('id', 'asc')->get();
         return response()->json([
             'success' => true,
-            'extensions' => $extensions
+            'extensions' => $extensions,
         ]);
     }
 
@@ -268,15 +386,15 @@ class CoreAdminController extends Controller
     public function storeExtension(Request $request)
     {
         $validated = $request->validate([
-            'identifier' => 'required|string|max:100|unique:extensions_registry,identifier',
+            'identifier' => 'required|string|max:100|regex:/^[a-z0-9][a-z0-9\-_]*$/|unique:extensions_registry,identifier',
             'name' => 'required|string|max:150',
-            'is_active' => 'boolean'
+            'is_active' => 'boolean',
         ]);
 
         $extension = ExtensionRegistry::create([
             'identifier' => $validated['identifier'],
             'name' => $validated['name'],
-            'is_active' => $validated['is_active'] ?? true
+            'is_active' => $validated['is_active'] ?? true,
         ]);
 
         $this->eventBus->publish(
@@ -288,7 +406,7 @@ class CoreAdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Tiện ích lõi [{$extension->name}] đã được đăng ký thành công.",
-            'extension' => $extension
+            'extension' => $extension,
         ], Response::HTTP_CREATED);
     }
 
@@ -305,7 +423,7 @@ class CoreAdminController extends Controller
             'EXTENSION_STATUS_CHANGED',
             [
                 'identifier' => $extension->identifier,
-                'is_active' => $extension->is_active
+                'is_active' => $extension->is_active,
             ],
             'core-admin'
         );
@@ -313,7 +431,7 @@ class CoreAdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Tiện ích [{$extension->name}] hiện đang " . ($extension->is_active ? 'BẬT' : 'TẮT'),
-            'extension' => $extension
+            'extension' => $extension,
         ]);
     }
 
@@ -328,7 +446,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Tiện ích [{$name}] đã được xóa khỏi Registry."
+            'message' => "Tiện ích [{$name}] đã được xóa khỏi Registry.",
         ]);
     }
 
@@ -345,8 +463,7 @@ class CoreAdminController extends Controller
         return response()->json([
             'success' => true,
             'count' => count($logs),
-            'logs' => $logs
+            'logs' => $logs,
         ]);
     }
 }
-

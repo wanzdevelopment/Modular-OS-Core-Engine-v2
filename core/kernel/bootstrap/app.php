@@ -15,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->alias([
             'gatekeeper' => \App\Http\Middleware\GatekeeperMiddleware::class,
+            'cams.auth' => \App\Http\Middleware\CamsAuthMiddleware::class,
+            'role' => \App\Http\Middleware\RequireRoleMiddleware::class,
         ]);
     })
     ->withProviders([

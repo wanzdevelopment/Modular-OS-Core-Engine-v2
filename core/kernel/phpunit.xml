@@ -24,9 +24,9 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
-        <env name="JWT_SECRET" value="testing_modular_os_cams_jwt_secret_xyz123"/>
-        <env name="CAMS_SUPERADMIN_ENABLED" value="true"/>
-        <env name="CAMS_SUPERADMIN_PASSWORD" value="admin123"/>
+        <env name="JWT_SECRET" value="testing_modular_os_cams_jwt_secret_key_2026_32bytes"/>
+        <env name="CAMS_SUPERADMIN_ENABLED" value="false"/>
+        <env name="CAMS_SUPERADMIN_PASSWORD" value=""/>
     </php>
 </phpunit>
 

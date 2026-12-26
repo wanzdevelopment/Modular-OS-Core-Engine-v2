@@ -1,7 +1,7 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
 use Extensions\NotificationCenter\Controllers\NotificationController;
+use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
@@ -10,6 +10,5 @@ use Extensions\NotificationCenter\Controllers\NotificationController;
 | Tự động được nạp bởi ExtensionServiceProvider với prefix /api/extensions/notifications
 */
 
-Route::get('/', [NotificationController::class, 'index']);
-Route::post('/send', [NotificationController::class, 'send']);
-
+Route::middleware(['cams.auth'])->get('/', [NotificationController::class, 'index']);
+Route::middleware(['cams.auth', 'role:super_admin,admin'])->post('/send', [NotificationController::class, 'send']);

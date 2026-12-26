@@ -2,128 +2,235 @@
 
 namespace Tests\Feature;
 
-use Tests\TestCase;
-use App\Models\ModuleRegistry;
 use App\Models\ExtensionRegistry;
+use App\Models\ModuleRegistry;
+use App\Models\User;
+use App\Services\JwtTokenService;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
 
 class CoreAdminControllerTest extends TestCase
 {
-    public function test_list_modules(): void
-    {
-        $response = $this->getJson('/api/admin/modules');
+    protected ?User $superAdmin = null;
+    protected ?User $regularUser = null;
+    protected string $adminToken = '';
+    protected string $userToken = '';
 
-        $response->assertStatus(200)
-                 ->assertJsonStructure([
-                     'success',
-                     'modules'
-                 ]);
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config()->set('modular.jwt.secret', 'testing_modular_os_cams_jwt_secret_key_2026_32bytes');
+        config()->set('modular.security.allowed_module_origins', ['https://trusted.modular-os.test']);
+
+        User::whereIn('email', ['test-superadmin@modular-os.internal', 'test-user@modular-os.internal'])->delete();
+
+        $this->superAdmin = User::create([
+            'email' => 'test-superadmin@modular-os.internal',
+            'password' => Hash::make('SuperStrongPass123!'),
+            'display_name' => 'Super Admin Test',
+            'global_role' => 'super_admin',
+            'status' => 'active',
+        ]);
+
+        $this->regularUser = User::create([
+            'email' => 'test-user@modular-os.internal',
+            'password' => Hash::make('RegularPass123!'),
+            'display_name' => 'Regular User Test',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        $jwt = app(JwtTokenService::class);
+        $this->adminToken = $jwt->issue($this->superAdmin)['token'];
+        $this->userToken = $jwt->issue($this->regularUser)['token'];
     }
 
-    public function test_store_module(): void
+    protected function tearDown(): void
     {
-        $moduleId = 'test-crud-module-' . time();
+        $this->superAdmin?->delete();
+        $this->regularUser?->delete();
+        parent::tearDown();
+    }
 
-        $response = $this->postJson('/api/admin/modules', [
+    private function adminHeaders(): array
+    {
+        return ['Authorization' => 'Bearer ' . $this->adminToken];
+    }
+
+    public function test_admin_routes_require_authentication_and_super_admin_role(): void
+    {
+        $this->getJson('/api/admin/modules')->assertStatus(401);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->userToken)
+            ->getJson('/api/admin/modules')
+            ->assertStatus(403)
+            ->assertJson(['error_code' => 'INSUFFICIENT_ROLE']);
+    }
+
+    public function test_list_modules_never_exposes_plaintext_or_encrypted_secrets(): void
+    {
+        $moduleId = 'secret-hide-test-' . time();
+        ModuleRegistry::create([
             'module_id' => $moduleId,
-            'name' => 'Test CRUD Module',
-            'frontend_type' => 'federation',
-            'url' => '/modules/test-crud/index.html',
-            'secret_key' => 'secret_crud_123456',
-            'requires_auth' => false,
-            'is_active' => true
+            'name' => 'Hidden Secret Module',
+            'frontend_type' => 'iframe',
+            'url' => '/modules/hidden/index.html',
+            'remote_entry_url' => '/modules/hidden/index.html',
+            'secret_key_encrypted' => 'mos_super_secret_should_never_leak_123456',
+            'secret_key_preview' => 'mos_supe...3456',
+            'is_active' => true,
         ]);
 
-        $response->assertStatus(201)
-                 ->assertJson([
-                     'success' => true,
-                     'module' => [
-                         'module_id' => $moduleId,
-                         'name' => 'Test CRUD Module'
-                     ]
-                 ]);
+        $response = $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/modules')
+            ->assertStatus(200);
 
-        $this->assertDatabaseHas('modules_registry', [
-            'module_id' => $moduleId
-        ]);
+        $listed = collect($response->json('modules'))->firstWhere('module_id', $moduleId);
+        $this->assertNotNull($listed);
+        $this->assertArrayNotHasKey('secret_key', $listed);
+        $this->assertArrayNotHasKey('secret_key_hash', $listed);
+        $this->assertArrayNotHasKey('secret_key_encrypted', $listed);
+        $this->assertSame('mos_supe...3456', $listed['secret_key_preview']);
+        $this->assertTrue($listed['has_secret']);
 
-        // Dọn dẹp
         ModuleRegistry::where('module_id', $moduleId)->delete();
     }
 
-    public function test_toggle_module(): void
+    public function test_store_module_issues_secret_once_and_validates_entry_url(): void
+    {
+        $moduleId = 'test-crud-module-' . time();
+
+        // Reject javascript: XSS scheme
+        $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/modules', [
+                'module_id' => $moduleId,
+                'name' => 'Bad URL Module',
+                'frontend_type' => 'iframe',
+                'remote_entry_url' => 'javascript:alert(1)',
+            ])
+            ->assertStatus(422);
+
+        // Reject untrusted external origin
+        $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/modules', [
+                'module_id' => $moduleId,
+                'name' => 'Untrusted Origin Module',
+                'frontend_type' => 'iframe',
+                'remote_entry_url' => 'https://evil.example.com/index.html',
+            ])
+            ->assertStatus(422);
+
+        // Accept safe /modules/... path and auto-generate secret
+        $response = $this->withHeaders($this->adminHeaders())
+            ->postJson('/api/admin/modules', [
+                'module_id' => $moduleId,
+                'name' => 'Test CRUD Module',
+                'frontend_type' => 'iframe',
+                'remote_entry_url' => '/modules/test-crud/index.html',
+                'requires_auth' => false,
+                'is_active' => true,
+            ]);
+
+        $response->assertStatus(201)
+            ->assertJson([
+                'success' => true,
+                'module' => [
+                    'module_id' => $moduleId,
+                    'name' => 'Test CRUD Module',
+                    'has_secret' => true,
+                ],
+            ]);
+
+        $this->assertStringStartsWith('mos_', (string) $response->json('issued_secret'));
+        $this->assertArrayNotHasKey('secret_key', $response->json('module'));
+        $this->assertArrayNotHasKey('secret_key_encrypted', $response->json('module'));
+
+        ModuleRegistry::where('module_id', $moduleId)->delete();
+    }
+
+    public function test_rotate_secret_updates_preview_and_returns_new_secret(): void
+    {
+        $module = ModuleRegistry::create([
+            'module_id' => 'rotate-test-' . time(),
+            'name' => 'Rotate Module',
+            'frontend_type' => 'iframe',
+            'url' => '/modules/rotate/index.html',
+            'remote_entry_url' => '/modules/rotate/index.html',
+            'secret_key_encrypted' => 'mos_old_secret_value_1234567890',
+            'secret_key_preview' => 'mos_old_...7890',
+            'is_active' => true,
+        ]);
+
+        $response = $this->withHeaders($this->adminHeaders())
+            ->postJson("/api/admin/modules/{$module->id}/rotate-secret")
+            ->assertStatus(200);
+
+        $newSecret = $response->json('issued_secret');
+        $this->assertNotEmpty($newSecret);
+        $this->assertNotSame('mos_old_secret_value_1234567890', $newSecret);
+        $this->assertNotSame('mos_old_...7890', $response->json('module.secret_key_preview'));
+
+        $module->delete();
+    }
+
+    public function test_toggle_and_default_home_module(): void
     {
         $module = ModuleRegistry::create([
             'module_id' => 'toggle-test-module-' . time(),
             'name' => 'Toggle Module',
             'frontend_type' => 'iframe',
             'url' => '/modules/toggle/index.html',
-            'secret_key' => 'sec_toggle_123',
-            'is_active' => true
+            'remote_entry_url' => '/modules/toggle/index.html',
+            'secret_key_encrypted' => 'mos_toggle_secret_1234567890',
+            'secret_key_preview' => 'mos_togg...7890',
+            'is_active' => true,
+            'is_default_home' => false,
         ]);
 
-        // Đang true -> toggle thành false
-        $res = $this->putJson("/api/admin/modules/{$module->id}/toggle");
-        $res->assertStatus(200)
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/modules/{$module->id}/toggle")
+            ->assertStatus(200)
             ->assertJsonPath('module.is_active', false);
 
-        // Đang false -> toggle thành true
-        $res2 = $this->putJson("/api/admin/modules/{$module->id}/toggle");
-        $res2->assertStatus(200)
-             ->assertJsonPath('module.is_active', true);
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/modules/{$module->id}/toggle")
+            ->assertStatus(200)
+            ->assertJsonPath('module.is_active', true);
+
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/modules/{$module->id}/set-home")
+            ->assertStatus(200)
+            ->assertJsonPath('module.is_default_home', true);
+
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/modules/{$module->id}/unset-home")
+            ->assertStatus(200)
+            ->assertJsonPath('module.is_default_home', false);
 
         $module->delete();
     }
 
-    public function test_set_and_unset_default_home(): void
-    {
-        $module = ModuleRegistry::create([
-            'module_id' => 'home-test-module-' . time(),
-            'name' => 'Home Test Module',
-            'frontend_type' => 'web-component',
-            'url' => '/modules/home/index.html',
-            'secret_key' => 'sec_home_123',
-            'is_default_home' => false
-        ]);
-
-        // Đặt làm default home
-        $setRes = $this->putJson("/api/admin/modules/{$module->id}/set-home");
-        $setRes->assertStatus(200)
-               ->assertJsonPath('module.is_default_home', true);
-
-        // Hủy default home
-        $unsetRes = $this->putJson("/api/admin/modules/{$module->id}/unset-home");
-        $unsetRes->assertStatus(200)
-                 ->assertJsonPath('module.is_default_home', false);
-
-        $module->delete();
-    }
-
-    public function test_list_and_toggle_extension(): void
+    public function test_list_and_toggle_extension_and_event_logs(): void
     {
         $ext = ExtensionRegistry::firstOrCreate(
             ['identifier' => 'test-ext'],
             ['name' => 'Test Extension', 'is_active' => true]
         );
 
-        $listRes = $this->getJson('/api/admin/extensions');
-        $listRes->assertStatus(200)
-                ->assertJsonStructure(['success', 'extensions']);
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/extensions')
+            ->assertStatus(200)
+            ->assertJsonStructure(['success', 'extensions']);
 
-        $toggleRes = $this->putJson("/api/admin/extensions/{$ext->id}/toggle");
-        $toggleRes->assertStatus(200);
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/extensions/{$ext->id}/toggle")
+            ->assertStatus(200);
+
+        $this->withHeaders($this->adminHeaders())
+            ->getJson('/api/admin/event-bus/logs')
+            ->assertStatus(200)
+            ->assertJsonStructure(['success', 'logs']);
 
         $ext->delete();
     }
-
-    public function test_get_event_logs(): void
-    {
-        $response = $this->getJson('/api/admin/event-bus/logs');
-
-        $response->assertStatus(200)
-                 ->assertJsonStructure([
-                     'success',
-                     'logs'
-                 ]);
-    }
 }
-
