@@ -1,99 +1,93 @@
-name: Modular-OS CI/CD Pipeline
+name: Modular-OS v2 CI/CD Pipeline
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main"]
   pull_request:
-    branches: [ "main", "master" ]
+    branches: ["main"]
   workflow_dispatch:
 
 jobs:
-  test-and-verify:
-    name: Build, Lint, Test & Smoke Verify
+  verify:
+    name: Lint, Build, Test & Smoke Verify
     runs-on: ubuntu-latest
 
     steps:
-      - name: 📥 Checkout repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: ⚙️ Setup Node.js 20.x
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: 'npm'
+          node-version: 22
+          cache: npm
 
-      - name: 📦 Install Monorepo NPM Dependencies
-        run: npm ci || npm install
+      - name: Install Monorepo Dependencies
+        run: npm ci
 
-      - name: 🔍 Run Frontend Linting
-        run: npm run lint --if-present
+      - name: Run ESLint
+        run: npm run lint
 
-      - name: 🔨 Compile Frontend Shell & Satellite Modules
+      - name: Build SDK, Shell & Starter Modules
         run: npm run build:all
 
-      - name: 📝 Prepare Laravel Environment Config
+      - name: Run JS Unit Tests
+        run: npm test
+
+      - name: Prepare Root .env for Docker Compose
         run: |
-          cp core/kernel/.env.example core/kernel/.env
-          sed -i 's/APP_DEBUG=false/APP_DEBUG=true/g' core/kernel/.env
-          sed -i 's/APP_KEY=/APP_KEY=base64:ModularOSSecretKeyGeneration2026Secure123456=/g' core/kernel/.env
-          sed -i 's/DB_PASSWORD=/DB_PASSWORD=modular_password/g' core/kernel/.env
-          sed -i 's/REDIS_PASSWORD=/REDIS_PASSWORD=redis_password/g' core/kernel/.env
-          sed -i 's/JWT_SECRET=/JWT_SECRET=modular_os_cams_jwt_super_secret_key_2026_xyz/g' core/kernel/.env
-          echo "CAMS_SUPERADMIN_ENABLED=true" >> core/kernel/.env
-          echo "CAMS_SUPERADMIN_PASSWORD=admin123" >> core/kernel/.env
-          echo "CORS_ALLOWED_ORIGINS=http://localhost,http://127.0.0.1" >> core/kernel/.env
+          cat > .env <<'EOF'
+          MYSQL_ROOT_PASSWORD=ci_root_password_secure
+          MYSQL_DATABASE=modular_os_db
+          MYSQL_USER=modular_user
+          MYSQL_PASSWORD=ci_modular_password_secure
+          REDIS_PASSWORD=ci_redis_password_secure
+          APP_ENV=testing
+          APP_DEBUG=false
+          APP_KEY=base64:ModularOSSecretKeyGeneration2026Secure12345=
+          APP_URL=http://localhost
+          JWT_SECRET=ci_modular_os_jwt_secret_key_minimum_32_chars_2026
+          JWT_ISSUER=modular-os-kernel
+          CORS_ALLOWED_ORIGINS=http://localhost,http://127.0.0.1
+          ALLOWED_MODULE_ORIGINS=
+          CAMS_SUPERADMIN_ENABLED=true
+          CAMS_SUPERADMIN_EMAIL=admin@modular-os.internal
+          CAMS_SUPERADMIN_PASSWORD=ci_admin_password_strong_2026
+          STARTER_EMITTER_SECRET=mos_ci_starter_emitter_secret_1234567890
+          EOF
 
-      - name: 🐳 Build Docker Images
-        run: docker compose build
+      - name: Build & Start Stack
+        run: docker compose up -d --build
 
-      - name: 🚀 Spin up Modular-OS Infrastructure (Detached Mode)
-        run: docker compose up -d
-
-      - name: ⏳ Wait for MySQL and Services Readiness
+      - name: Wait for MySQL & Redis Healthchecks
         run: |
-          echo "Waiting for MySQL database to become healthy..."
-          timeout 60s bash -c 'while ! docker compose exec -T mysql mysqladmin ping -h"127.0.0.1" --silent; do sleep 2; done'
-          echo "MySQL is up and ready."
+          timeout 90s bash -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" modular-mysql)" = "healthy" ]; do sleep 2; done'
+          timeout 60s bash -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" modular-redis-broker)" = "healthy" ]; do sleep 2; done'
 
-      - name: 🔑 Generate App Key & Run Core Migrations
+      - name: Run Core Migrations & Seed
         run: |
-          docker compose run --rm laravel-core php artisan key:generate
-          docker compose run --rm laravel-core php artisan config:clear
-          docker compose run --rm laravel-core php artisan migrate --force
+          docker compose exec -T laravel-core php artisan migrate --force
+          docker compose exec -T laravel-core php artisan db:seed --force
 
-      - name: 🔄 Restart Laravel Core Service
+      - name: Run Backend PHPUnit Suite
         run: |
-          docker compose restart laravel-core
-          sleep 5
+          docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && vendor/bin/phpunit --testdox"
 
-      - name: 🧪 Execute Backend PHPUnit Test Suite
+      - name: Smoke Checks (Port 80 + Security Gates)
         run: |
-          docker compose exec -T laravel-core vendor/bin/phpunit --testdox
+          curl -sf http://localhost/api/core/health | grep -q '"status":"ok"'
+          curl -sf http://localhost/api/core/bootstrap | grep -q '"starter-emitter"'
+          curl -sf http://localhost/ | grep -q '<!'
+          curl -sf http://localhost/modules/starter-emitter/index.html | grep -q 'Starter Emitter'
+          curl -sf http://localhost/modules/starter-listener/index.html | grep -q 'Starter Listener'
+          curl -sf http://localhost/api/modules/starter-emitter/health | grep -q '"status":"ok"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/core/admin/modules)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/core/events/stream)" = "401"
 
-      - name: 🌐 Perform End-to-End Health Checks via Curl
-        run: |
-          echo "Testing Nginx Core Gateway Health Endpoint..."
-          curl -f -s -i http://localhost/api/core/health | grep -E "200 OK|healthy"
-          
-          echo "Testing React Host Shell Root Delivery..."
-          curl -f -s -i http://localhost/ | grep "200 OK"
-          
-          echo "Testing Shop Satellite Module Static Bundle..."
-          curl -f -s -i http://localhost/modules/shop/index.html | grep "200 OK"
-          
-          echo "Testing HelloWorld Module Static Bundle..."
-          curl -f -s -i http://localhost/modules/helloworld/index.html | grep "200 OK"
-          
-          echo "Testing Forum Sandboxed Iframe Module..."
-          curl -f -s -i http://localhost/modules/forum/index.html | grep "200 OK"
-
-      - name: 📋 Capture Diagnostics Logs on Failure
+      - name: Diagnostics on Failure
         if: failure()
-        run: |
-          echo "=== DOCKER COMPOSE LOGS ==="
-          docker compose logs --tail=100
+        run: docker compose logs --tail=100
 
-      - name: 🛑 Teardown Infrastructure
+      - name: Teardown Stack
         if: always()
         run: docker compose down -v
-

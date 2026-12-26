@@ -2,31 +2,12 @@ import React, { useEffect, useState, useRef } from 'react';
 import { ErrorBoundary } from './ErrorBoundary';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
 import { Lock, Loader2, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { isSafeModuleUrl } from '../core/moduleUrl';
 
 const ALLOWED_EXTERNAL_ORIGINS = (import.meta.env.VITE_ALLOWED_MODULE_ORIGINS || '')
   .split(',')
   .map((s) => s.trim().replace(/\/+$/, ''))
   .filter(Boolean);
-
-function isSafeModuleUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return false;
-  const url = rawUrl.trim();
-  if (!url || url.includes('..') || url.startsWith('//')) return false;
-
-  if (url.startsWith('/')) {
-    return /^\/modules\/[a-zA-Z0-9._/\-]+$/.test(url);
-  }
-
-  try {
-    const parsed = new URL(url, window.location.origin);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return false;
-    }
-    return parsed.origin === window.location.origin || ALLOWED_EXTERNAL_ORIGINS.includes(parsed.origin);
-  } catch {
-    return false;
-  }
-}
 
 /**
  * UniversalModuleLoader: Ngàm cắm đa năng (Universal UI Adapter)
@@ -45,7 +26,7 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
   const containerRef = useRef(null);
   const iframeRef = useRef(null);
 
-  const isUrlSafe = isSafeModuleUrl(remote_entry_url);
+  const isUrlSafe = isSafeModuleUrl(remote_entry_url, window.location.origin, ALLOWED_EXTERNAL_ORIGINS);
 
   // Ném lỗi trong phase render để React ErrorBoundary thực sự bắt được lỗi nạp module async
   if (loadError) {
