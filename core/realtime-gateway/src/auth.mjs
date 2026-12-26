@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+const REVOKED_PREFIX = 'cams:revoked:';
+const USER_REVOKED_PREFIX = 'cams:revoked_before:';
+
 /**
  * Verify an HS256 JWT without external dependencies.
  */
@@ -31,6 +34,28 @@ export function verifyJwt(token, secret, expectedIssuer = 'modular-os-kernel') {
   }
 }
 
+export async function isTokenRevoked(redisCmd, user) {
+  if (!user) return true;
+
+  if (user.jti) {
+    const reply = await redisCmd.send(['EXISTS', `${REVOKED_PREFIX}${user.jti}`]);
+    if (typeof reply === 'number' && reply >= 1) return true;
+  }
+
+  const userId = user.sub ?? user.user_id;
+  if (userId !== undefined && userId !== null && userId !== '') {
+    const revokedBefore = await redisCmd.send(['GET', `${USER_REVOKED_PREFIX}${userId}`]);
+    if (revokedBefore !== null && revokedBefore !== undefined) {
+      const cutoff = Number.parseInt(String(revokedBefore), 10);
+      if (Number.isFinite(cutoff) && Number(user.iat || 0) <= cutoff) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export function canReceiveEvent(user, eventData) {
   if (!user || !eventData) return false;
   const scope = eventData.scope || 'public';
@@ -44,20 +69,38 @@ export function canReceiveEvent(user, eventData) {
   return false;
 }
 
+function disconnectClient(clients, client, reason) {
+  if (!client.res.writableEnded && !client.res.destroyed) {
+    try {
+      client.res.write(`event: session_revoked\ndata: ${JSON.stringify({ reason })}\n\n`);
+      client.res.end();
+    } catch {
+      // Ignore already closed sockets during revocation fan-out.
+    }
+  }
+  clients.delete(client);
+}
+
 export function revokeClientsByJti(clients, jti) {
   if (!jti) return 0;
   let removed = 0;
   for (const client of Array.from(clients)) {
     if (client.user?.jti === jti) {
-      if (!client.res.writableEnded && !client.res.destroyed) {
-        try {
-          client.res.write('event: session_revoked\ndata: {"reason":"logged_out"}\n\n');
-          client.res.end();
-        } catch {
-          // Ignore already closed sockets during revocation fan-out.
-        }
-      }
-      clients.delete(client);
+      disconnectClient(clients, client, 'logged_out');
+      removed++;
+    }
+  }
+  return removed;
+}
+
+export function revokeClientsByUserId(clients, userId) {
+  if (userId === undefined || userId === null || userId === '') return 0;
+  let removed = 0;
+  const target = String(userId);
+  for (const client of Array.from(clients)) {
+    const clientUid = client.user?.sub ?? client.user?.user_id;
+    if (clientUid !== undefined && String(clientUid) === target) {
+      disconnectClient(clients, client, 'account_revoked');
       removed++;
     }
   }

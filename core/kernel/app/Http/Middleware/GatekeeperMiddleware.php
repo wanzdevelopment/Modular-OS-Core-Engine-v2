@@ -109,12 +109,9 @@ class GatekeeperMiddleware
         $rawPayload = $request->getContent();
         $canonicalPath = '/' . ltrim($request->path(), '/');
         $canonicalString = strtoupper($request->method()) . "\n{$canonicalPath}\n{$timestamp}\n{$nonce}\n{$rawPayload}";
-        $compactString = "{$rawPayload}:{$timestamp}:{$nonce}";
-
         $expectedCanonical = hash_hmac('sha256', $canonicalString, $secretKey);
-        $expectedCompact = hash_hmac('sha256', $compactString, $secretKey);
 
-        if (!hash_equals($expectedCanonical, $hmacSignature) && !hash_equals($expectedCompact, $hmacSignature)) {
+        if (!hash_equals($expectedCanonical, $hmacSignature)) {
             return response()->json([
                 'success' => false,
                 'error_code' => 'INVALID_HMAC_SIGNATURE',

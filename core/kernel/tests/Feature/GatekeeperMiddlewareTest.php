@@ -288,4 +288,26 @@ class GatekeeperMiddlewareTest extends TestCase
             $user->delete();
         }
     }
+
+    public function test_legacy_compact_hmac_is_rejected_and_nonce_window_covers_replay_skew(): void
+    {
+        $skew = (int) config('modular.gatekeeper.timestamp_skew_seconds');
+        $nonceTtl = (int) config('modular.gatekeeper.nonce_ttl_seconds');
+        $this->assertGreaterThanOrEqual(2 * $skew, $nonceTtl);
+
+        $ts = (string) time();
+        $nonce = 'nonce_' . Str::random(16);
+        $data = ['event' => 'LEGACY_SIG_TEST', 'payload' => []];
+        $payload = json_encode($data);
+        $compactSig = hash_hmac('sha256', "{$payload}:{$ts}:{$nonce}", $this->rawSecretKey);
+
+        $this->withHeaders([
+            'X-Module-ID' => $this->testModuleId,
+            'X-Timestamp' => $ts,
+            'X-Nonce' => $nonce,
+            'X-HMAC-Signature' => $compactSig,
+        ])->postJson('/api/event-bus/publish', $data)
+            ->assertStatus(403)
+            ->assertJson(['error_code' => 'INVALID_HMAC_SIGNATURE']);
+    }
 }

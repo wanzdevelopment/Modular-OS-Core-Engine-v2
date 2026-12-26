@@ -130,6 +130,7 @@ class EventBusController extends Controller
             'sub' => (string) $user->id,
             'user_id' => $user->id,
             'jti' => $decoded->jti ?? null,
+            'iat' => (int) ($decoded->iat ?? now()->timestamp),
             'global_role' => $user->global_role,
             'role' => $user->global_role,
         ];

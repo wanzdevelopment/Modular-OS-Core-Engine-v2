@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { isTokenRevoked, verifyJwt } from './auth.mjs';
 
 const MODULE_PROXY_RE = /^\/api\/modules\/([a-z0-9][a-z0-9\-_]*)(\/.*)?$/;
 const BACKEND_REDIS_PREFIX = 'module:backend:';
@@ -34,34 +35,56 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function filterHeaders(rawHeaders) {
+function filterHeaders(rawHeaders, stripIdentity = false) {
   const out = {};
   for (const [key, value] of Object.entries(rawHeaders || {})) {
     if (value === undefined) continue;
-    if (HOP_BY_HOP_HEADERS.has(key.toLowerCase())) continue;
+    const lower = key.toLowerCase();
+    if (HOP_BY_HOP_HEADERS.has(lower)) continue;
+    if (stripIdentity && lower.startsWith('x-modular-user-')) continue;
     out[key] = value;
   }
   return out;
 }
 
+function parseRouteEntry(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') return null;
+  if (rawValue.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawValue);
+      if (parsed && typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url)) {
+        return { url: parsed.url, requiresAuth: Boolean(parsed.requires_auth) };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  if (/^https?:\/\//i.test(rawValue)) {
+    return { url: rawValue, requiresAuth: false };
+  }
+  return null;
+}
+
 /**
- * Forward /api/modules/<moduleId>/* dynamically using the backend_url synced into Redis by the Kernel.
+ * Forward /api/modules/<moduleId>/* dynamically using the route entry synced into Redis by the Kernel.
  */
 export async function proxyModuleRequest(
   req,
   res,
-  { redisCmd, moduleId, targetPath, search = '', timeoutMs = 15000 }
+  { redisCmd, moduleId, targetPath, search = '', jwtSecret = '', jwtIssuer = 'modular-os-kernel', timeoutMs = 15000 }
 ) {
-  let backendBase;
+  let rawEntry;
   try {
-    backendBase = await redisCmd.send(['GET', `${BACKEND_REDIS_PREFIX}${moduleId}`]);
+    rawEntry = await redisCmd.send(['GET', `${BACKEND_REDIS_PREFIX}${moduleId}`]);
   } catch (err) {
     console.error('[realtime-gateway] Backend route lookup failed:', err.message);
     sendJson(res, 503, { success: false, error_code: 'ROUTE_REGISTRY_UNAVAILABLE' });
     return;
   }
 
-  if (!backendBase || typeof backendBase !== 'string' || !/^https?:\/\//i.test(backendBase)) {
+  const route = parseRouteEntry(rawEntry);
+  if (!route) {
     sendJson(res, 404, {
       success: false,
       error_code: 'MODULE_BACKEND_NOT_FOUND',
@@ -70,9 +93,51 @@ export async function proxyModuleRequest(
     return;
   }
 
+  const headers = filterHeaders(req.headers, true);
+
+  if (route.requiresAuth) {
+    const auth = req.headers.authorization;
+    if (!auth || !auth.startsWith('Bearer ')) {
+      sendJson(res, 401, {
+        success: false,
+        error_code: 'AUTH_TOKEN_REQUIRED',
+        message: `Module [${moduleId}] requires a valid Bearer JWT.`,
+      });
+      return;
+    }
+
+    const user = verifyJwt(auth.slice(7).trim(), jwtSecret, jwtIssuer);
+    if (!user) {
+      sendJson(res, 401, {
+        success: false,
+        error_code: 'INVALID_OR_REVOKED_TOKEN',
+        message: 'Authentication token is invalid or expired.',
+      });
+      return;
+    }
+
+    try {
+      if (await isTokenRevoked(redisCmd, user)) {
+        sendJson(res, 401, {
+          success: false,
+          error_code: 'INVALID_OR_REVOKED_TOKEN',
+          message: 'Authentication token has been revoked.',
+        });
+        return;
+      }
+    } catch (err) {
+      console.error('[realtime-gateway] BFF auth revocation check failed:', err.message);
+      sendJson(res, 503, { success: false, error_code: 'AUTH_CHECK_UNAVAILABLE' });
+      return;
+    }
+
+    headers['x-modular-user-id'] = String(user.sub ?? user.user_id ?? '');
+    headers['x-modular-user-role'] = String(user.global_role || user.role || 'user');
+  }
+
   let targetUrl;
   try {
-    const normalizedBase = backendBase.replace(/\/+$/, '');
+    const normalizedBase = route.url.replace(/\/+$/, '');
     targetUrl = new URL(`${normalizedBase}${targetPath || '/'}${search}`);
   } catch {
     sendJson(res, 502, { success: false, error_code: 'INVALID_MODULE_BACKEND_URL' });
@@ -80,7 +145,6 @@ export async function proxyModuleRequest(
   }
 
   const transport = targetUrl.protocol === 'https:' ? https : http;
-  const headers = filterHeaders(req.headers);
 
   await new Promise((resolve) => {
     const proxyReq = transport.request(

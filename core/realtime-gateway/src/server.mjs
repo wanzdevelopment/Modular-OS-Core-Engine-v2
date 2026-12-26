@@ -1,7 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import { encodeRespCommand, parseRespFrame, RedisCommandClient } from './resp.mjs';
-import { canReceiveEvent, revokeClientsByJti, verifyJwt } from './auth.mjs';
+import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from './auth.mjs';
 import { parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
@@ -10,7 +10,6 @@ const REDIS_PORT = Number.parseInt(process.env.REDIS_PORT || '6379', 10);
 const REDIS_PASSWORD = process.env.REDIS_PASSWORD || '';
 const REDIS_CHANNEL = process.env.REDIS_CHANNEL || 'modular_os_events';
 const REVOCATION_CHANNEL = process.env.REDIS_REVOCATION_CHANNEL || 'modular_os_auth_revocations';
-const REVOKED_PREFIX = 'cams:revoked:';
 const SSE_TICKET_PREFIX = 'sse:ticket:';
 const MAX_CLIENTS = Math.max(1, Number.parseInt(process.env.MAX_CLIENTS || '1000', 10));
 const JWT_SECRET = process.env.JWT_SECRET || '';
@@ -69,6 +68,9 @@ function handleRevocation(rawMessage) {
     const data = JSON.parse(rawMessage);
     if (data?.jti) {
       revokeClientsByJti(clients, data.jti);
+    }
+    if (data?.user_id !== undefined && data?.user_id !== null) {
+      revokeClientsByUserId(clients, data.user_id);
     }
   } catch {
     // Ignore malformed revocation payloads
@@ -202,20 +204,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     const { user } = authResult;
-    if (user.jti) {
-      try {
-        const reply = await redisCmd.send(['EXISTS', `${REVOKED_PREFIX}${user.jti}`]);
-        if (typeof reply === 'number' && reply >= 1) {
-          res.writeHead(401, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: false, error_code: 'TOKEN_REVOKED' }));
-          return;
-        }
-      } catch (err) {
-        console.error('[realtime-gateway] Revocation check failed:', err.message);
-        res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: false, error_code: 'AUTH_CHECK_UNAVAILABLE' }));
+    try {
+      if (await isTokenRevoked(redisCmd, user)) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error_code: 'TOKEN_REVOKED' }));
         return;
       }
+    } catch (err) {
+      console.error('[realtime-gateway] Revocation check failed:', err.message);
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error_code: 'AUTH_CHECK_UNAVAILABLE' }));
+      return;
     }
 
     res.writeHead(200, {
@@ -262,6 +261,8 @@ const server = http.createServer(async (req, res) => {
       moduleId: route.moduleId,
       targetPath: route.targetPath,
       search: urlObj.search,
+      jwtSecret: JWT_SECRET,
+      jwtIssuer: JWT_ISSUER,
     });
     return;
   }

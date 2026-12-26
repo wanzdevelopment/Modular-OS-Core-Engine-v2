@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\JwtTokenService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Symfony\Component\HttpFoundation\Response;
@@ -13,6 +14,10 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class UserAdminController extends Controller
 {
+    public function __construct(protected JwtTokenService $jwt)
+    {
+    }
+
     public function index()
     {
         $users = User::orderBy('id', 'desc')->get();
@@ -105,11 +110,20 @@ class UserAdminController extends Controller
             $updates['password'] = Hash::make($validated['password']);
         }
 
+        $shouldRevoke = $nextRole !== $user->global_role
+            || $nextStatus !== 'active'
+            || !empty($validated['password']);
+
         $user->update($updates);
+        if ($shouldRevoke) {
+            $this->jwt->revokeAllForUser($user->id);
+        }
+
         AuditLog::record($request, 'user.updated', 'user', (string) $user->id, [
             'fields' => array_keys($updates),
             'global_role' => $user->global_role,
             'status' => $user->status,
+            'sessions_revoked' => $shouldRevoke,
         ]);
 
         return response()->json([
@@ -148,6 +162,7 @@ class UserAdminController extends Controller
         $email = $user->email;
         $userId = (string) $user->id;
         $user->delete();
+        $this->jwt->revokeAllForUser($userId);
 
         AuditLog::record($request, 'user.deleted', 'user', $userId, ['email' => $email]);
 

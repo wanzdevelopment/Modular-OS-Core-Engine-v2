@@ -13,11 +13,12 @@ use RuntimeException;
 use UnexpectedValueException;
 
 /**
- * JwtTokenService: Centralized JWT issuance, verification, and revocation for CAMS.
+ * JwtTokenService: Centralized JWT issuance, verification, and jti/user-level revocation for CAMS.
  */
 class JwtTokenService
 {
     public const REVOKED_PREFIX = 'cams:revoked:';
+    public const USER_REVOKED_PREFIX = 'cams:revoked_before:';
     public const REVOCATION_CHANNEL = 'modular_os_auth_revocations';
 
     public function getSecret(): string
@@ -28,6 +29,26 @@ class JwtTokenService
         }
 
         return $secret;
+    }
+
+    private function getUserRevokedBefore(int|string $userId): ?int
+    {
+        $key = self::USER_REVOKED_PREFIX . $userId;
+        $cached = Cache::get($key);
+        if ($cached !== null) {
+            return (int) $cached;
+        }
+
+        try {
+            $redisVal = Redis::get($key);
+            if ($redisVal !== null && $redisVal !== false) {
+                return (int) $redisVal;
+            }
+        } catch (\Throwable) {
+            // Keep verification functional in test environments without Redis.
+        }
+
+        return null;
     }
 
     /**
@@ -41,6 +62,13 @@ class JwtTokenService
         $issuer = (string) config('modular.jwt.issuer', 'modular-os-kernel');
         $algo = (string) config('modular.jwt.algo', 'HS256');
         $now = now()->timestamp;
+
+        // Ensure freshly issued tokens after an unban/password-reset in the same second stay valid.
+        $revokedBefore = $this->getUserRevokedBefore($user->id);
+        if ($revokedBefore !== null && $now <= $revokedBefore) {
+            $now = $revokedBefore + 1;
+        }
+
         $jti = (string) Str::uuid();
 
         $payload = [
@@ -66,7 +94,7 @@ class JwtTokenService
     }
 
     /**
-     * Decode and validate signature, issuer, expiry, and revocation status.
+     * Decode and validate signature, issuer, expiry, and jti/user-level revocation status.
      */
     public function decode(string $token): object
     {
@@ -83,11 +111,19 @@ class JwtTokenService
             throw new UnexpectedValueException('Token has been revoked.');
         }
 
+        $userId = $decoded->sub ?? $decoded->user_id ?? null;
+        if ($userId !== null) {
+            $revokedBefore = $this->getUserRevokedBefore($userId);
+            if ($revokedBefore !== null && (int) ($decoded->iat ?? 0) <= $revokedBefore) {
+                throw new UnexpectedValueException('User session has been revoked.');
+            }
+        }
+
         return $decoded;
     }
 
     /**
-     * Revoke a token by storing its jti in cache until its natural expiration.
+     * Revoke a single token by storing its jti until natural expiration.
      */
     public function revoke(string $token): void
     {
@@ -95,7 +131,6 @@ class JwtTokenService
             $algo = (string) config('modular.jwt.algo', 'HS256');
             $decoded = JWT::decode($token, new Key($this->getSecret(), $algo));
         } catch (ExpiredException) {
-            // Already expired tokens do not need to be added to the denylist.
             return;
         } catch (\Throwable) {
             return;
@@ -118,6 +153,31 @@ class JwtTokenService
             } catch (\Throwable) {
                 // Keep logout functional in test environments without Redis.
             }
+        }
+    }
+
+    /**
+     * Immediately invalidate all JWTs and active SSE streams belonging to a user.
+     */
+    public function revokeAllForUser(int|string $userId): void
+    {
+        $revokedBefore = now()->timestamp;
+        $ttl = max(60, (int) config('modular.jwt.ttl_seconds', 28800));
+        $key = self::USER_REVOKED_PREFIX . $userId;
+
+        Cache::put($key, $revokedBefore, $ttl);
+
+        try {
+            Redis::setex($key, $ttl, (string) $revokedBefore);
+            Redis::publish(
+                self::REVOCATION_CHANNEL,
+                json_encode([
+                    'user_id' => (string) $userId,
+                    'revoked_before' => $revokedBefore,
+                ])
+            );
+        } catch (\Throwable) {
+            // Keep admin operations functional in test environments without Redis.
         }
     }
 

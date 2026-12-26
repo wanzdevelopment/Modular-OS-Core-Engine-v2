@@ -160,6 +160,7 @@ COPY packages/core-bridge-sdk/package.json ./node_modules/@modular-os/bridge/pac
 COPY packages/core-bridge-sdk/dist ./node_modules/@modular-os/bridge/dist
 COPY modules/${moduleId}/server/package.json ./package.json
 COPY modules/${moduleId}/server/server.mjs ./server.mjs
+USER node
 EXPOSE ${parsedPort}
 CMD ["node", "server.mjs"]
 `,

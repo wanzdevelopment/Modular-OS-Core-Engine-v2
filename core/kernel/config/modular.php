@@ -9,8 +9,8 @@ return [
     ],
 
     'gatekeeper' => [
-        'timestamp_skew_seconds' => (int) env('GATEKEEPER_TIMESTAMP_SKEW', 300),
-        'nonce_ttl_seconds' => (int) env('GATEKEEPER_NONCE_TTL', 360),
+        'timestamp_skew_seconds' => (int) env('GATEKEEPER_TIMESTAMP_SKEW', 60),
+        'nonce_ttl_seconds' => (int) env('GATEKEEPER_NONCE_TTL', 180),
     ],
 
     'event_bus' => [

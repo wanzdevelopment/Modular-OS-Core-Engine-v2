@@ -34,6 +34,7 @@ test('scaffoldModule --with-bff generates server files and backend/health URLs',
     assert.deepEqual(res.manifest.events.emits, ['BILLING_PING']);
     assert.ok(fs.existsSync(path.join(dir, 'server/server.mjs')));
     assert.ok(fs.existsSync(path.join(dir, 'server/Dockerfile')));
+    assert.ok(fs.readFileSync(path.join(dir, 'server/Dockerfile'), 'utf8').includes('USER node'));
     assert.ok(fs.existsSync(path.join(dir, 'server/package.json')));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

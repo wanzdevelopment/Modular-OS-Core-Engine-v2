@@ -145,6 +145,22 @@ class CoreAdminController extends Controller
             return "host [{$host}] does not match ALLOWED_BACKEND_HOSTS";
         }
 
+        // Guard against DNS records resolving to loopback, link-local metadata, or unspecified IPs.
+        if (filter_var($host, FILTER_VALIDATE_IP) === false) {
+            $resolved = @gethostbynamel($host);
+            if (is_array($resolved)) {
+                foreach ($resolved as $ip) {
+                    if (
+                        str_starts_with($ip, '127.')
+                        || str_starts_with($ip, '169.254.')
+                        || $ip === '0.0.0.0'
+                    ) {
+                        return "host [{$host}] resolves to blocked IP [{$ip}]";
+                    }
+                }
+            }
+        }
+
         return null;
     }
 
@@ -386,7 +402,12 @@ class CoreAdminController extends Controller
                 } else {
                     $start = hrtime(true);
                     try {
-                        $resp = Http::timeout(2)->connectTimeout(1)->acceptJson()->get((string) $m->health_url);
+                        $resp = Http::withoutRedirecting()
+                            ->timeout(2)
+                            ->connectTimeout(1)
+                            ->withOptions(['curl' => [CURLOPT_MAXFILESIZE => 65536]])
+                            ->acceptJson()
+                            ->get((string) $m->health_url);
                         $entry['latency_ms'] = (int) round((hrtime(true) - $start) / 1_000_000);
                         $entry['http_status'] = $resp->status();
                         $entry['status'] = $resp->successful() ? 'healthy' : 'unhealthy';

@@ -17,6 +17,10 @@ const SLOT_REGISTRY = {
 
 const BUILT_IN_IDS = new Set(['cams', 'notification-center']);
 const ESM_EXT_RE = /\.(?:m?js)(?:[?#].*)?$/i;
+const ALLOWED_EXTERNAL_ORIGINS = (import.meta.env.VITE_ALLOWED_MODULE_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 
 function RuntimeExtensionMount({ extension, slot }) {
   const hostRef = useRef(null);
@@ -81,7 +85,7 @@ export function ExtensionSlot({ slot }) {
       ext.slot === slot &&
       !BUILT_IN_IDS.has(ext.identifier) &&
       typeof ext.entry_url === 'string' &&
-      isSafeModuleUrl(ext.entry_url)
+      isSafeModuleUrl(ext.entry_url, window.location.origin, ALLOWED_EXTERNAL_ORIGINS)
   );
 
   return (

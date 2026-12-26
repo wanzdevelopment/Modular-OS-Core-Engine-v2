@@ -73,7 +73,10 @@ class ModuleRegistry extends Model
         try {
             $key = self::BACKEND_REDIS_PREFIX . $module->module_id;
             if ($module->is_active && !empty($module->backend_url)) {
-                Redis::set($key, rtrim((string) $module->backend_url, '/'));
+                Redis::set($key, json_encode([
+                    'url' => rtrim((string) $module->backend_url, '/'),
+                    'requires_auth' => (bool) $module->requires_auth,
+                ]));
             } else {
                 Redis::del($key);
             }

@@ -143,13 +143,15 @@ export class CoreBridge {
                     const data = JSON.parse(e.data);
                     const id: string | undefined = data.id;
                     const eventName: string | undefined = data.event || data.eventName;
+                    const scope: string = data.scope || 'public';
                     const payload = data.payload ?? {};
 
                     if (!eventName || !this.rememberEvent(id)) return;
 
                     this.dispatchLocal(eventName, payload);
 
-                    if (typeof document !== 'undefined') {
+                    // Never leak private user/admin events to sandboxed iframes.
+                    if (scope === 'public' && typeof document !== 'undefined') {
                         document.querySelectorAll('iframe').forEach((iframe: HTMLIFrameElement) => {
                             try {
                                 // Opaque sandboxed iframes require '*' targetOrigin; listeners verify event.source === window.parent.

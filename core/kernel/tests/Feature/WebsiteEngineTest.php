@@ -178,4 +178,30 @@ class WebsiteEngineTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('unread_count', 0);
     }
+
+    public function test_demoting_or_banning_user_immediately_revokes_existing_jwt(): void
+    {
+        // Confirm otherToken is currently valid
+        $this->withHeader('Authorization', 'Bearer ' . $this->otherToken)
+            ->getJson('/api/extensions/cams/me')
+            ->assertStatus(200);
+
+        // Banning user immediately revokes their active JWT (even if later re-activated)
+        $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->putJson("/api/admin/users/{$this->otherUser->id}", ['status' => 'banned'])
+            ->assertStatus(200);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->otherToken)
+            ->getJson('/api/extensions/cams/me')
+            ->assertStatus(401);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->putJson("/api/admin/users/{$this->otherUser->id}", ['status' => 'active'])
+            ->assertStatus(200);
+
+        // Old token issued before ban must remain permanently rejected
+        $this->withHeader('Authorization', 'Bearer ' . $this->otherToken)
+            ->getJson('/api/extensions/cams/me')
+            ->assertStatus(401);
+    }
 }

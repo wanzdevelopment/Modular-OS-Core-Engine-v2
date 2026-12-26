@@ -4,7 +4,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { createHmac } from 'node:crypto';
 import { encodeRespCommand, parseRespFrame, RedisCommandClient, redisExists } from '../src/resp.mjs';
-import { canReceiveEvent, revokeClientsByJti, verifyJwt } from '../src/auth.mjs';
+import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from '../src/auth.mjs';
 import { parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
@@ -245,6 +245,108 @@ test('proxyModuleRequest forwards POST JSON, returns 404 for missing backend and
     const downRes = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/demo-down/health`);
     assert.equal(downRes.status, 502);
     assert.equal((await downRes.json()).error_code, 'MODULE_BACKEND_UNAVAILABLE');
+  } finally {
+    proxyServer.close();
+    upstream.close();
+  }
+});
+
+test('revokeClientsByUserId and isTokenRevoked enforce account-level revocation', async () => {
+  const makeClient = (sub, jti) => {
+    const client = {
+      user: { sub, jti },
+      events: [],
+      ended: false,
+      res: {
+        write(chunk) { client.events.push(chunk); },
+        end() { client.ended = true; },
+      },
+    };
+    return client;
+  };
+
+  const u1a = makeClient('42', 'j1');
+  const u1b = makeClient('42', 'j2');
+  const u2 = makeClient('99', 'j3');
+  const clients = new Set([u1a, u1b, u2]);
+
+  assert.equal(revokeClientsByUserId(clients, 42), 2);
+  assert.equal(u1a.ended, true);
+  assert.equal(u1b.ended, true);
+  assert.equal(u2.ended, false);
+  assert.ok(u1a.events[0].includes('account_revoked'));
+
+  const mockRedis = {
+    async send([cmd, key]) {
+      if (cmd === 'EXISTS' && key === 'cams:revoked:bad-jti') return 1;
+      if (cmd === 'GET' && key === 'cams:revoked_before:42') return '1000';
+      return cmd === 'EXISTS' ? 0 : null;
+    },
+  };
+
+  assert.equal(await isTokenRevoked(mockRedis, { sub: '42', jti: 'bad-jti', iat: 2000 }), true);
+  assert.equal(await isTokenRevoked(mockRedis, { sub: '42', jti: 'ok-jti', iat: 1000 }), true);
+  assert.equal(await isTokenRevoked(mockRedis, { sub: '42', jti: 'ok-jti', iat: 1001 }), false);
+});
+
+test('proxyModuleRequest enforces requires_auth, blocks revoked tokens, and strips spoofed identity headers', async () => {
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      uid: req.headers['x-modular-user-id'] || null,
+      role: req.headers['x-modular-user-role'] || null,
+    }));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = upstream.address().port;
+
+  const mockRedis = {
+    async send([cmd, key]) {
+      if (cmd === 'GET' && key === 'module:backend:priv-mod') {
+        return JSON.stringify({ url: `http://127.0.0.1:${upstreamPort}`, requires_auth: true });
+      }
+      if (cmd === 'GET' && key === 'cams:revoked_before:7') return '2000';
+      return cmd === 'EXISTS' ? 0 : null;
+    },
+  };
+
+  const proxyServer = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url, 'http://localhost');
+    const parsed = parseModuleProxyPath(urlObj.pathname);
+    await proxyModuleRequest(req, res, {
+      redisCmd: mockRedis,
+      moduleId: parsed.moduleId,
+      targetPath: parsed.targetPath,
+      jwtSecret: SECRET,
+      jwtIssuer: 'modular-os-kernel',
+    });
+  });
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxyServer.address().port;
+  const future = Math.floor(Date.now() / 1000) + 600;
+
+  try {
+    const unauth = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/priv-mod/me`, {
+      headers: { 'x-modular-user-id': '1', 'x-modular-user-role': 'super_admin' },
+    });
+    assert.equal(unauth.status, 401);
+
+    const revokedTok = makeToken({ sub: '7', iss: 'modular-os-kernel', global_role: 'user', iat: 1999, exp: future });
+    const revRes = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/priv-mod/me`, {
+      headers: { Authorization: `Bearer ${revokedTok}` },
+    });
+    assert.equal(revRes.status, 401);
+
+    const validTok = makeToken({ sub: '7', iss: 'modular-os-kernel', global_role: 'admin', iat: 2001, exp: future });
+    const okRes = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/priv-mod/me`, {
+      headers: {
+        Authorization: `Bearer ${validTok}`,
+        'x-modular-user-id': '1',
+        'x-modular-user-role': 'super_admin',
+      },
+    });
+    assert.equal(okRes.status, 200);
+    assert.deepEqual(await okRes.json(), { uid: '7', role: 'admin' });
   } finally {
     proxyServer.close();
     upstream.close();
