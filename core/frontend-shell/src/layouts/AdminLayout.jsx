@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { CoreAuth } from '@modular-os/bridge';
-import { Activity, ExternalLink, Layers, LayoutGrid, Puzzle, X } from 'lucide-react';
+import { Activity, ExternalLink, Globe, Layers, LayoutGrid, Puzzle, Users, X } from 'lucide-react';
 import { Header } from '../components/Header';
 import { BrandMark } from '../components/BrandMark';
 import { useBootstrap } from '../core/BootstrapContext';
@@ -86,6 +86,20 @@ export function AdminLayout({ children }) {
               >
                 <Puzzle size={15} />
                 <span>Extensions</span>
+              </Link>
+              <Link
+                to="/admin/registry?tab=users"
+                className={`mos-nav-item ${isRegistry && tab === 'users' ? 'is-active' : ''}`}
+              >
+                <Users size={15} />
+                <span>Users</span>
+              </Link>
+              <Link
+                to="/admin/registry?tab=site"
+                className={`mos-nav-item ${isRegistry && tab === 'site' ? 'is-active' : ''}`}
+              >
+                <Globe size={15} />
+                <span>Site</span>
               </Link>
               <Link
                 to="/admin/registry?tab=health"

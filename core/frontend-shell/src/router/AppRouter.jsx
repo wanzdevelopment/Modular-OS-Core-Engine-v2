@@ -1,6 +1,7 @@
 import React from 'react';
 import { Routes, Route, useParams, Navigate, Link } from 'react-router-dom';
 import { ArrowLeft, Loader2, Sliders } from 'lucide-react';
+import { CoreAuth } from '@modular-os/bridge';
 import { PortalHome } from '../pages/PortalHome';
 import { AdminDashboard } from '../pages/AdminDashboard';
 import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
@@ -9,9 +10,29 @@ import { DelegatedModuleLayout } from '../layouts/DelegatedModuleLayout';
 import { useBootstrap } from '../core/BootstrapContext';
 import { TYPE_TAG_CLASS } from '../components/admin/adminStyles';
 
-function ModuleRouteWrapper({ modules }) {
+function ModuleRouteWrapper({ modules, site }) {
   const { moduleId } = useParams();
+  const user = CoreAuth.getUser();
+  const isPrivileged = user?.globalRole === 'super_admin' || user?.globalRole === 'admin';
   const moduleConfig = modules.find((m) => m.module_id === moduleId);
+
+  if (site?.maintenance_mode && !isPrivileged) {
+    return (
+      <div className="mos-workspace">
+        <div className="mos-callout is-warn">
+          <div>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>Maintenance mode active</strong>
+            <span style={{ color: 'var(--text-1)' }}>
+              Public access to module <code>{moduleId}</code> is temporarily paused.
+            </span>
+          </div>
+          <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-secondary mos-btn-sm">
+            Admin Sign In
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!moduleConfig) {
     return (
@@ -61,7 +82,7 @@ function ModuleRouteWrapper({ modules }) {
 }
 
 export function AppRouter() {
-  const { modules, defaultHomeModule, isLoading, refresh: fetchModules } = useBootstrap();
+  const { modules, defaultHomeModule, site, isLoading, refresh: fetchModules } = useBootstrap();
 
   if (isLoading) {
     return (
@@ -100,7 +121,7 @@ export function AppRouter() {
         <Route path="registry" element={<AdminDashboard onRefresh={fetchModules} />} />
       </Route>
 
-      <Route path="/m/:moduleId" element={<AdminLayout><ModuleRouteWrapper modules={modules} /></AdminLayout>} />
+      <Route path="/m/:moduleId" element={<AdminLayout><ModuleRouteWrapper modules={modules} site={site} /></AdminLayout>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

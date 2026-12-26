@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
-import { Bell } from 'lucide-react';
+import { Bell, CheckCheck } from 'lucide-react';
 import { api } from '../../../frontend-shell/src/api/apiClient';
 
 export function NotificationBell() {
@@ -8,6 +8,19 @@ export function NotificationBell() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
+
+  const loadNotifications = useCallback(() => {
+    if (!CoreAuth.getUser()) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+    api.get('/extensions/notifications').then((res) => {
+      const list = Array.isArray(res?.notifications) ? res.notifications : [];
+      setNotifications(list);
+      setUnreadCount(typeof res?.unread_count === 'number' ? res.unread_count : list.filter((n) => !n.read_at).length);
+    }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -20,49 +33,72 @@ export function NotificationBell() {
   }, []);
 
   useEffect(() => {
-    if (!CoreAuth.getUser()) return;
-    api.get('/extensions/notifications').then((res) => {
-      if (res?.notifications?.length) {
-        setNotifications(res.notifications);
-        setUnreadCount(res.notifications.length);
-      }
-    }).catch(() => {});
-  }, []);
+    loadNotifications();
+    window.addEventListener('MODULAR_OS_AUTH_CHANGED', loadNotifications);
+    return () => window.removeEventListener('MODULAR_OS_AUTH_CHANGED', loadNotifications);
+  }, [loadNotifications]);
 
   useEffect(() => {
-    const pushItem = (title, message, tag) => {
+    const pushTransient = (title, message, tag) => {
       setNotifications((prev) => [{
-        id: `${Date.now()}-${Math.random()}`,
+        id: `live-${Date.now()}-${Math.random()}`,
         title,
         message,
         time: new Date().toLocaleTimeString(),
         tag,
+        read_at: null,
+        transient: true,
       }, ...prev.slice(0, 29)]);
       setUnreadCount((c) => c + 1);
     };
 
     const unsubStarter = CoreBridge.on('STARTER_MESSAGE_SENT', (p) =>
-      pushItem(p.sender || 'starter-emitter', p.message || '', 'EVENT')
+      pushTransient(p.sender || 'starter-emitter', p.message || '', 'EVENT')
     );
     const unsubProfile = CoreBridge.on('USER_PROFILE_UPDATED', (p) =>
-      pushItem('profile.updated', p.display_name || p.email || '', 'CAMS')
+      pushTransient('profile.updated', p.display_name || p.email || '', 'CAMS')
     );
-    const unsubGeneral = CoreBridge.on('NOTIFICATION_SENT', (p) =>
-      pushItem(p.title || 'system', p.message || '', 'SYS')
-    );
+    const unsubGeneral = CoreBridge.on('NOTIFICATION_SENT', () => loadNotifications());
 
     return () => {
       unsubStarter();
       unsubProfile();
       unsubGeneral();
     };
-  }, []);
+  }, [loadNotifications]);
+
+  const handleMarkRead = async (item) => {
+    if (item.read_at) return;
+    if (item.transient) {
+      setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, read_at: new Date().toISOString() } : n)));
+      setUnreadCount((c) => Math.max(0, c - 1));
+      return;
+    }
+    try {
+      const res = await api.post(`/extensions/notifications/${item.id}/read`);
+      setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, read_at: res?.read_at || new Date().toISOString() } : n)));
+      setUnreadCount((c) => Math.max(0, c - 1));
+    } catch {
+      // Keep UI unchanged on failure
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.post('/extensions/notifications/read-all');
+      const now = new Date().toISOString();
+      setNotifications((prev) => prev.map((n) => (n.read_at ? n : { ...n, read_at: now })));
+      setUnreadCount(0);
+    } catch {
+      // Ignore if unauthenticated
+    }
+  };
 
   return (
     <div ref={dropdownRef} style={{ position: 'relative' }}>
       <button
         type="button"
-        onClick={() => { setIsOpen((o) => !o); if (!isOpen) setUnreadCount(0); }}
+        onClick={() => setIsOpen((o) => !o)}
         aria-label="Notifications"
         className="mos-btn mos-btn-ghost mos-btn-icon"
         style={{ position: 'relative', borderColor: isOpen ? 'var(--border-2)' : 'transparent' }}
@@ -77,10 +113,10 @@ export function NotificationBell() {
         <div className="mos-popover">
           <div className="mos-panel-head">
             <span className="mos-panel-title" style={{ fontSize: '12px' }}>
-              Activity <span className="mos-tab-count">{notifications.length}</span>
+              Activity <span className="mos-tab-count">{unreadCount}</span>
             </span>
-            <button type="button" onClick={() => setNotifications([])} className="mos-btn mos-btn-ghost mos-btn-sm">
-              Clear
+            <button type="button" onClick={handleMarkAllRead} disabled={unreadCount === 0} className="mos-btn mos-btn-ghost mos-btn-sm">
+              <CheckCheck size={12} /> Mark all read
             </button>
           </div>
 
@@ -90,24 +126,43 @@ export function NotificationBell() {
                 No notifications received.
               </div>
             ) : (
-              notifications.map((n) => (
-                <div key={n.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                      <span className="mos-tag">{n.tag || n.type || 'SYS'}</span>
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-0)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {n.title}
+              notifications.map((n) => {
+                const unread = !n.read_at;
+                const ts = n.time || (n.timestamp ? new Date(n.timestamp).toLocaleTimeString() : '');
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => handleMarkRead(n)}
+                    style={{
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      background: unread ? 'var(--bg-2)' : 'transparent',
+                      border: 0,
+                      borderBottom: '1px solid var(--border)',
+                      padding: '10px 14px',
+                      cursor: unread ? 'pointer' : 'default',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                        {unread && <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--accent)', flexShrink: 0 }} />}
+                        <span className="mos-tag">{n.tag || n.type || 'SYS'}</span>
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-0)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {n.title}
+                        </span>
+                      </div>
+                      <span className="mos-mono" style={{ fontSize: '10.5px', color: 'var(--text-2)', flexShrink: 0 }}>
+                        {ts}
                       </span>
                     </div>
-                    <span className="mos-mono" style={{ fontSize: '10.5px', color: 'var(--text-2)', flexShrink: 0 }}>
-                      {n.time}
-                    </span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-1)', lineHeight: 1.45, wordBreak: 'break-word' }}>
-                    {n.message}
-                  </p>
-                </div>
-              ))
+                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-1)', lineHeight: 1.45, wordBreak: 'break-word' }}>
+                      {n.message}
+                    </p>
+                  </button>
+                );
+              })
             )}
           </div>
         </div>

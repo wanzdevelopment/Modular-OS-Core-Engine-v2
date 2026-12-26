@@ -101,6 +101,43 @@ async function run() {
   });
   assert.equal(auditRes.status, 200, 'Audit logs endpoint must return 200');
 
+  // 3c. Website Engine checks (bootstrap site config, users RBAC, site settings, per-user notifications)
+  const bootstrapData = await (await fetch(`${BASE_URL}/api/core/bootstrap`)).json();
+  assert.ok(bootstrapData?.site?.site_name, 'bootstrap must include site.site_name');
+
+  const usersRes = await fetch(`${BASE_URL}/api/core/admin/users`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(usersRes.status, 200, 'Admin users endpoint must return 200');
+
+  const siteRes = await fetch(`${BASE_URL}/api/core/admin/site-settings`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(siteRes.status, 200, 'Admin site-settings endpoint must return 200');
+
+  const notifSend = await fetch(`${BASE_URL}/api/core/extensions/notifications/send`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ title: 'e2e-check', message: 'persistence ok', type: 'info' }),
+  });
+  assert.equal(notifSend.status, 201, `Notification send must return 201 (got ${notifSend.status})`);
+
+  const notifBefore = await (await fetch(`${BASE_URL}/api/core/extensions/notifications`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  })).json();
+  assert.ok(notifBefore.unread_count >= 1, 'Expected unread notification count >= 1');
+
+  const readAllRes = await fetch(`${BASE_URL}/api/core/extensions/notifications/read-all`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(readAllRes.status, 200, 'Mark all read must return 200');
+
+  const notifAfter = await (await fetch(`${BASE_URL}/api/core/extensions/notifications`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  })).json();
+  assert.equal(notifAfter.unread_count, 0, 'Expected unread_count === 0 after read-all');
+
   // 4. Verify ?token= query param is rejected, then issue a single-use SSE ticket
   const queryTokenSse = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`);
   assert.equal(queryTokenSse.status, 401, 'SSE stream must reject JWT in query string');

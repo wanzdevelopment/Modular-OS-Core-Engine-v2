@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
-import { Activity, CheckCircle2, Layers, Puzzle, RefreshCw, XCircle } from 'lucide-react';
+import { Activity, CheckCircle2, Globe, Layers, Puzzle, RefreshCw, Users, XCircle } from 'lucide-react';
 import { api } from '../api/apiClient';
 import { ModulesTab } from '../components/admin/ModulesTab';
 import { ExtensionsTab } from '../components/admin/ExtensionsTab';
+import { UsersTab } from '../components/admin/UsersTab';
+import { SiteSettingsTab } from '../components/admin/SiteSettingsTab';
 import { HealthTab } from '../components/admin/HealthTab';
-import { CredentialsModal, ExtensionFormModal, ImportManifestModal, ModuleFormModal } from '../components/admin/AdminModals';
+import { CredentialsModal, ExtensionFormModal, ImportManifestModal, ModuleFormModal, UserFormModal } from '../components/admin/AdminModals';
 
 const EMPTY_MODULE_FORM = {
   module_id: '',
@@ -28,7 +30,15 @@ function parseAllowedEvents(text) {
   return list.length > 0 ? list : null;
 }
 
-const VALID_TABS = new Set(['modules', 'extensions', 'health']);
+const EMPTY_USER_FORM = {
+  email: '',
+  display_name: '',
+  global_role: 'user',
+  status: 'active',
+  password: '',
+};
+
+const VALID_TABS = new Set(['modules', 'extensions', 'users', 'site', 'health']);
 
 function generateRandomSecret() {
   const arr = new Uint8Array(24);
@@ -48,6 +58,8 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [user, setUser] = useState(CoreAuth.getUser());
   const [modules, setModules] = useState([]);
   const [extensions, setExtensions] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [siteSettings, setSiteSettings] = useState(null);
   const [healthStatus, setHealthStatus] = useState(null);
   const [moduleHealth, setModuleHealth] = useState([]);
   const [eventLogs, setEventLogs] = useState([]);
@@ -59,6 +71,8 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showAddExtModal, setShowAddExtModal] = useState(false);
+  const [showAddUserModal, setShowAddUserModal] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
   const [editingModule, setEditingModule] = useState(null);
   const [credentialsModule, setCredentialsModule] = useState(null);
   const [issuedSecret, setIssuedSecret] = useState(null);
@@ -67,6 +81,8 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_FORM);
   const [editModuleForm, setEditModuleForm] = useState(EMPTY_MODULE_FORM);
   const [extForm, setExtForm] = useState({ identifier: '', name: '' });
+  const [userForm, setUserForm] = useState(EMPTY_USER_FORM);
+  const [editUserForm, setEditUserForm] = useState(EMPTY_USER_FORM);
 
   useEffect(() => {
     const onAuth = () => setUser(CoreAuth.getUser());
@@ -79,13 +95,15 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const fetchAllData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [modData, extData, hData, logData, probeData, auditData] = await Promise.all([
+      const [modData, extData, hData, logData, probeData, auditData, userData, siteData] = await Promise.all([
         api.get('/admin/modules'),
         api.get('/admin/extensions'),
         api.get('/health'),
         api.get('/admin/event-bus/logs'),
         api.get('/admin/modules/health').catch(() => ({ modules: [] })),
         api.get('/admin/audit-logs').catch(() => ({ logs: [] })),
+        api.get('/admin/users').catch(() => ({ users: [] })),
+        api.get('/admin/site-settings').catch(() => ({ site: null })),
       ]);
       setModules(modData.modules || []);
       setExtensions(extData.extensions || []);
@@ -93,6 +111,8 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       setEventLogs(logData.logs || []);
       setModuleHealth(probeData.modules || []);
       setAuditLogs(auditData.logs || []);
+      setUsers(userData.users || []);
+      setSiteSettings(siteData.site || null);
     } catch (e) {
       setFeedback({ type: 'error', message: 'Core API error: ' + e.message });
     } finally {
@@ -240,6 +260,48 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     });
   };
 
+  const handleCreateUser = (e) => {
+    e.preventDefault();
+    runAction('create-user', async () => {
+      const res = await api.post('/admin/users', userForm);
+      notifyChange(res.message);
+      setShowAddUserModal(false);
+      setUserForm(EMPTY_USER_FORM);
+    });
+  };
+
+  const handleOpenEditUser = (u) => {
+    setEditingUser(u);
+    setEditUserForm({
+      email: u.email,
+      display_name: u.display_name || '',
+      global_role: u.global_role || 'user',
+      status: u.status || 'active',
+      password: '',
+    });
+  };
+
+  const handleUpdateUser = (e) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    runAction(`edit-user-${editingUser.id}`, async () => {
+      const payload = { ...editUserForm };
+      delete payload.email;
+      if (!payload.password) delete payload.password;
+      const res = await api.put(`/admin/users/${editingUser.id}`, payload);
+      notifyChange(res.message);
+      setEditingUser(null);
+    });
+  };
+
+  const handleSaveSiteSettings = (payload) => {
+    runAction('save-site', async () => {
+      const res = await api.put('/admin/site-settings', payload);
+      setSiteSettings(res.site);
+      notifyChange(res.message);
+    });
+  };
+
   if (!isSuperAdmin) {
     return (
       <div className="mos-workspace">
@@ -328,6 +390,12 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
         <button type="button" role="tab" aria-selected={activeTab === 'extensions'} onClick={() => setActiveTab('extensions')} className={`mos-tab ${activeTab === 'extensions' ? 'is-active' : ''}`}>
           <Puzzle size={14} /> Extensions <span className="mos-tab-count">{extensions.length}</span>
         </button>
+        <button type="button" role="tab" aria-selected={activeTab === 'users'} onClick={() => setActiveTab('users')} className={`mos-tab ${activeTab === 'users' ? 'is-active' : ''}`}>
+          <Users size={14} /> Users <span className="mos-tab-count">{users.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === 'site'} onClick={() => setActiveTab('site')} className={`mos-tab ${activeTab === 'site' ? 'is-active' : ''}`}>
+          <Globe size={14} /> Site
+        </button>
         <button type="button" role="tab" aria-selected={activeTab === 'health'} onClick={() => setActiveTab('health')} className={`mos-tab ${activeTab === 'health' ? 'is-active' : ''}`}>
           <Activity size={14} /> Health &amp; Logs <span className="mos-tab-count">{eventLogs.length}</span>
         </button>
@@ -361,6 +429,29 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
             if (!window.confirm(`Remove extension [${name}]?`)) return;
             runAction(`ext-del-${id}`, async () => notifyChange((await api.delete(`/admin/extensions/${id}`)).message));
           }}
+        />
+      )}
+
+      {activeTab === 'users' && (
+        <UsersTab
+          users={users}
+          currentUserId={user?.id}
+          actionLoading={actionLoading}
+          onAdd={() => setShowAddUserModal(true)}
+          onEdit={handleOpenEditUser}
+          onDelete={(u) => {
+            if (!window.confirm(`Delete user [${u.email}]?`)) return;
+            runAction(`user-del-${u.id}`, async () => notifyChange((await api.delete(`/admin/users/${u.id}`)).message));
+          }}
+        />
+      )}
+
+      {activeTab === 'site' && (
+        <SiteSettingsTab
+          site={siteSettings}
+          modules={modules}
+          loading={actionLoading === 'save-site'}
+          onSave={handleSaveSiteSettings}
         />
       )}
 
@@ -413,6 +504,28 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
           loading={actionLoading === 'create-ext'}
           onSubmit={handleCreateExtension}
           onClose={() => setShowAddExtModal(false)}
+        />
+      )}
+
+      {showAddUserModal && (
+        <UserFormModal
+          mode="add"
+          form={userForm}
+          setForm={setUserForm}
+          loading={actionLoading === 'create-user'}
+          onSubmit={handleCreateUser}
+          onClose={() => setShowAddUserModal(false)}
+        />
+      )}
+
+      {editingUser && (
+        <UserFormModal
+          mode="edit"
+          form={editUserForm}
+          setForm={setEditUserForm}
+          loading={actionLoading === `edit-user-${editingUser.id}`}
+          onSubmit={handleUpdateUser}
+          onClose={() => setEditingUser(null)}
         />
       )}
 

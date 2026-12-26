@@ -410,3 +410,93 @@ export function ImportManifestModal({ loading, onSubmit, onClose }) {
     </div>
   );
 }
+
+export function UserFormModal({ mode, form, setForm, loading, onSubmit, onClose }) {
+  useEscapeClose(onClose);
+  const isEdit = mode === 'edit';
+
+  return (
+    <div className="mos-modal-overlay" role="dialog" aria-modal="true" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <form className="mos-modal" style={{ maxWidth: '460px' }} onSubmit={onSubmit}>
+        <div className="mos-modal-head">
+          <h3 className="mos-modal-title">{isEdit ? 'Edit User' : 'Add User'}</h3>
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-ghost mos-btn-icon" aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mos-modal-body">
+          {!isEdit && (
+            <div>
+              <label className="mos-label">Email</label>
+              <input
+                type="email"
+                required
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                className="mos-input"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="mos-label">Display Name</label>
+            <input
+              type="text"
+              required
+              value={form.display_name}
+              onChange={(e) => setForm({ ...form, display_name: e.target.value })}
+              className="mos-input"
+            />
+          </div>
+
+          <div className="mos-grid-2">
+            <div>
+              <label className="mos-label">Role</label>
+              <select
+                value={form.global_role}
+                onChange={(e) => setForm({ ...form, global_role: e.target.value })}
+                className="mos-select"
+              >
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+                <option value="super_admin">super_admin</option>
+              </select>
+            </div>
+            <div>
+              <label className="mos-label">Status</label>
+              <select
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value })}
+                className="mos-select"
+              >
+                <option value="active">active</option>
+                <option value="inactive">inactive</option>
+                <option value="banned">banned</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mos-label">{isEdit ? 'Reset Password (optional, min 8)' : 'Password (min 8)'}</label>
+            <input
+              type="password"
+              required={!isEdit}
+              minLength={8}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="mos-input"
+            />
+          </div>
+        </div>
+
+        <div className="mos-modal-foot">
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary">Cancel</button>
+          <button type="submit" disabled={loading} className="mos-btn mos-btn-primary">
+            {loading ? 'Saving...' : isEdit ? 'Save Changes' : 'Create User'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

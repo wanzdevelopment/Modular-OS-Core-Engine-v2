@@ -2,10 +2,18 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { CoreBridge } from '@modular-os/bridge';
 import { api } from '../api/apiClient';
 
+const DEFAULT_SITE = {
+  site_name: 'ModularOS',
+  site_tagline: 'Microkernel Website Engine',
+  maintenance_mode: false,
+  public_nav: [],
+};
+
 const BootstrapContext = createContext({
   modules: [],
   defaultHomeModule: null,
   activeExtensions: new Set(),
+  site: DEFAULT_SITE,
   isLoading: true,
   refresh: () => {},
 });
@@ -18,21 +26,29 @@ const REFRESH_EVENTS = [
   'MODULE_DELETED',
   'EXTENSION_REGISTERED',
   'EXTENSION_STATUS_CHANGED',
+  'EXTENSION_DELETED',
+  'SITE_SETTINGS_UPDATED',
 ];
 
 export function BootstrapProvider({ children }) {
   const [modules, setModules] = useState([]);
   const [defaultHomeModule, setDefaultHomeModule] = useState(null);
   const [activeExtensions, setActiveExtensions] = useState(() => new Set());
+  const [site, setSite] = useState(DEFAULT_SITE);
   const [isLoading, setIsLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     try {
       const data = await api.get('/bootstrap');
       const activeMods = data.modules || [];
+      const nextSite = { ...DEFAULT_SITE, ...(data.site || {}) };
       setModules(activeMods);
       setDefaultHomeModule(data.default_home || activeMods.find((m) => Boolean(m.is_default_home)) || null);
       setActiveExtensions(new Set((data.extensions || []).map((ext) => ext.identifier)));
+      setSite(nextSite);
+      if (typeof document !== 'undefined' && nextSite.site_name) {
+        document.title = nextSite.site_name;
+      }
     } catch (error) {
       console.error('[BootstrapProvider] Failed to fetch /bootstrap:', error);
     } finally {
@@ -47,7 +63,7 @@ export function BootstrapProvider({ children }) {
   }, [refresh]);
 
   return (
-    <BootstrapContext.Provider value={{ modules, defaultHomeModule, activeExtensions, isLoading, refresh }}>
+    <BootstrapContext.Provider value={{ modules, defaultHomeModule, activeExtensions, site, isLoading, refresh }}>
       {children}
     </BootstrapContext.Provider>
   );

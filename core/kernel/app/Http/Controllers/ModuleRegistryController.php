@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ExtensionRegistry;
 use App\Models\ModuleRegistry;
+use App\Models\SiteSetting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -43,6 +44,7 @@ class ModuleRegistryController extends Controller
             'modules' => $modules,
             'default_home' => $modules->firstWhere('is_default_home', true),
             'extensions' => $extensions,
+            'site' => SiteSetting::getConfig(),
         ]);
     }
 

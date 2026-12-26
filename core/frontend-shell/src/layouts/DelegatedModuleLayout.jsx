@@ -1,22 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { CoreAuth } from '@modular-os/bridge';
 import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
+import { useBootstrap } from '../core/BootstrapContext';
 
-function isCurrentUserSuperAdmin() {
-  const user = CoreAuth.getUser();
-  return user?.globalRole === 'super_admin';
+function getCurrentUserRole() {
+  return CoreAuth.getUser()?.globalRole || null;
 }
 
 /**
- * DelegatedModuleLayout: Fullscreen container for a module assigned as root homepage (/).
+ * DelegatedModuleLayout: Renders the delegated root homepage (/) with optional public nav & maintenance gate.
  */
 export function DelegatedModuleLayout({ moduleConfig }) {
-  const [isSuperAdmin, setIsSuperAdmin] = useState(() => isCurrentUserSuperAdmin());
+  const [role, setRole] = useState(() => getCurrentUserRole());
+  const { modules, site } = useBootstrap();
   const navigate = useNavigate();
 
   useEffect(() => {
-    const handleAuthChange = () => setIsSuperAdmin(isCurrentUserSuperAdmin());
+    const handleAuthChange = () => setRole(getCurrentUserRole());
     window.addEventListener('MODULAR_OS_AUTH_CHANGED', handleAuthChange);
     window.addEventListener('storage', handleAuthChange);
     return () => {
@@ -25,25 +26,79 @@ export function DelegatedModuleLayout({ moduleConfig }) {
     };
   }, []);
 
-  if (!moduleConfig) return null;
+  const isPrivileged = role === 'super_admin' || role === 'admin';
+  const isSuperAdmin = role === 'super_admin';
 
-  return (
-    <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden', position: 'relative', background: 'var(--bg-0)' }}>
-      <UniversalModuleLoader moduleConfig={moduleConfig} fullscreen={true} />
-
-      {isSuperAdmin && (
-        <div style={{ position: 'fixed', bottom: '16px', right: '16px', zIndex: 999999 }}>
-          <button
-            type="button"
-            onClick={() => navigate('/admin/registry')}
-            title="Open ModularOS Control Plane"
-            className="mos-dock-btn"
-          >
-            <span className="mos-dock-square" />
-            <span className="mos-dock-label">Control Plane</span>
+  if (site?.maintenance_mode && !isPrivileged) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>
+        <div className="mos-panel" style={{ maxWidth: '460px', width: '100%', padding: '24px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+            <strong style={{ fontSize: '16px', color: 'var(--text-0)' }}>{site.site_name || 'ModularOS'}</strong>
+            <span className="mos-status is-warn">
+              <span className="mos-status-dot" />
+              maintenance
+            </span>
+          </div>
+          <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
+            {site.site_tagline || 'This site is temporarily offline for scheduled maintenance.'}
+          </p>
+          <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-secondary mos-btn-sm">
+            Admin Sign In
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (!moduleConfig) return null;
+
+  const activeIds = new Set(modules.map((m) => m.module_id));
+  const navItems = Array.isArray(site?.public_nav)
+    ? site.public_nav.filter((item) => item?.module_id && activeIds.has(item.module_id))
+    : [];
+
+  return (
+    <div style={{ width: '100vw', height: '100vh', margin: 0, padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--bg-0)' }}>
+      {navItems.length > 0 && (
+        <header style={{ height: '44px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 16px', background: 'var(--bg-1)', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '18px', minWidth: 0 }}>
+            <Link to="/" style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-0)', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+              {site.site_name || 'ModularOS'}
+            </Link>
+            <nav style={{ display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto' }} aria-label="Public Navigation">
+              {navItems.map((item) => (
+                <Link key={`${item.module_id}-${item.label}`} to={`/m/${item.module_id}`} className="mos-btn mos-btn-ghost mos-btn-sm" style={{ whiteSpace: 'nowrap' }}>
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
+          {isSuperAdmin && (
+            <button type="button" onClick={() => navigate('/admin/registry')} className="mos-btn mos-btn-secondary mos-btn-sm">
+              Control Plane
+            </button>
+          )}
+        </header>
       )}
+
+      <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
+        <UniversalModuleLoader moduleConfig={moduleConfig} fullscreen={true} />
+
+        {isSuperAdmin && navItems.length === 0 && (
+          <div style={{ position: 'fixed', bottom: '16px', right: '16px', zIndex: 999999 }}>
+            <button
+              type="button"
+              onClick={() => navigate('/admin/registry')}
+              title="Open ModularOS Control Plane"
+              className="mos-dock-btn"
+            >
+              <span className="mos-dock-square" />
+              <span className="mos-dock-label">Control Plane</span>
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -8,6 +8,8 @@ import { ExtensionSlot } from '../core/ExtensionSlot';
 const TAB_LABELS = {
   modules: 'Modules',
   extensions: 'Extensions',
+  users: 'Users',
+  site: 'Site',
   health: 'Health & Logs',
 };
 

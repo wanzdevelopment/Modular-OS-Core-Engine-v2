@@ -3,6 +3,8 @@
 use App\Http\Controllers\CoreAdminController;
 use App\Http\Controllers\EventBusController;
 use App\Http\Controllers\ModuleRegistryController;
+use App\Http\Controllers\SiteSettingsController;
+use App\Http\Controllers\UserAdminController;
 use App\Http\Middleware\GatekeeperMiddleware;
 use Illuminate\Support\Facades\Route;
 
@@ -45,4 +47,12 @@ Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(fun
 
     Route::get('/event-bus/logs', [CoreAdminController::class, 'getEventLogs']);
     Route::get('/audit-logs', [CoreAdminController::class, 'getAuditLogs']);
+
+    Route::get('/users', [UserAdminController::class, 'index']);
+    Route::post('/users', [UserAdminController::class, 'store']);
+    Route::put('/users/{id}', [UserAdminController::class, 'update']);
+    Route::delete('/users/{id}', [UserAdminController::class, 'destroy']);
+
+    Route::get('/site-settings', [SiteSettingsController::class, 'show']);
+    Route::put('/site-settings', [SiteSettingsController::class, 'update']);
 });
