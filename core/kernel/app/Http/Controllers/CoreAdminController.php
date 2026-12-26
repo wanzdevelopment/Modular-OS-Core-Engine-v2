@@ -650,15 +650,23 @@ class CoreAdminController extends Controller
      */
     public function storeExtension(Request $request)
     {
+        $entryRule = fn(string $attribute, mixed $value, Closure $fail) => ($value === null || (is_string($value) && trim($value) === ''))
+            ? null
+            : $this->validateSafeEntryUrl($attribute, $value, $fail);
+
         $validated = $request->validate([
             'identifier' => 'required|string|max:100|regex:/^[a-z0-9][a-z0-9\-_]*$/|unique:extensions_registry,identifier',
             'name' => 'required|string|max:150',
+            'slot' => 'nullable|in:header-right,global-overlay,workspace-banner',
+            'entry_url' => ['nullable', 'string', 'max:500', $entryRule],
             'is_active' => 'boolean',
         ]);
 
         $extension = ExtensionRegistry::create([
             'identifier' => $validated['identifier'],
             'name' => $validated['name'],
+            'slot' => $validated['slot'] ?? null,
+            'entry_url' => $this->normalizeOptionalUrl($validated['entry_url'] ?? null),
             'is_active' => $validated['is_active'] ?? true,
         ]);
 

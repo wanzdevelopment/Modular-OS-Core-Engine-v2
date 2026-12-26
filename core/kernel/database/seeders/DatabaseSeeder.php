@@ -68,12 +68,12 @@ class DatabaseSeeder extends Seeder
         // 3. Seed core extensions
         ExtensionRegistry::updateOrCreate(
             ['identifier' => 'cams'],
-            ['name' => 'Core Account Management System', 'is_active' => true]
+            ['name' => 'Core Account Management System', 'slot' => 'global-overlay', 'is_active' => true]
         );
 
         ExtensionRegistry::updateOrCreate(
             ['identifier' => 'notification-center'],
-            ['name' => 'Notification Center', 'is_active' => true]
+            ['name' => 'Notification Center', 'slot' => 'header-right', 'is_active' => true]
         );
     }
 }

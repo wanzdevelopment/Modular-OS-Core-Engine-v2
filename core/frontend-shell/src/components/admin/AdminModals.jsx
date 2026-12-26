@@ -223,6 +223,29 @@ export function ExtensionFormModal({ form, setForm, loading, onSubmit, onClose }
               className="mos-input"
             />
           </div>
+          <div>
+            <label className="mos-label">Shell Slot (optional)</label>
+            <select
+              value={form.slot || ''}
+              onChange={(e) => setForm({ ...form, slot: e.target.value })}
+              className="mos-select"
+            >
+              <option value="">none (backend only)</option>
+              <option value="workspace-banner">workspace-banner</option>
+              <option value="header-right">header-right</option>
+              <option value="global-overlay">global-overlay</option>
+            </select>
+          </div>
+          <div>
+            <label className="mos-label">Runtime Entry URL (optional, .mjs or .html)</label>
+            <input
+              type="text"
+              placeholder="/modules/my-ext/widget.mjs"
+              value={form.entry_url || ''}
+              onChange={(e) => setForm({ ...form, entry_url: e.target.value })}
+              className="mos-input mos-mono"
+            />
+          </div>
         </div>
 
         <div className="mos-modal-foot">

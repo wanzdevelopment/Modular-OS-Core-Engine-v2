@@ -12,6 +12,7 @@ const DEFAULT_SITE = {
 const BootstrapContext = createContext({
   modules: [],
   defaultHomeModule: null,
+  extensions: [],
   activeExtensions: new Set(),
   site: DEFAULT_SITE,
   isLoading: true,
@@ -33,6 +34,7 @@ const REFRESH_EVENTS = [
 export function BootstrapProvider({ children }) {
   const [modules, setModules] = useState([]);
   const [defaultHomeModule, setDefaultHomeModule] = useState(null);
+  const [extensions, setExtensions] = useState([]);
   const [activeExtensions, setActiveExtensions] = useState(() => new Set());
   const [site, setSite] = useState(DEFAULT_SITE);
   const [isLoading, setIsLoading] = useState(true);
@@ -41,10 +43,12 @@ export function BootstrapProvider({ children }) {
     try {
       const data = await api.get('/bootstrap');
       const activeMods = data.modules || [];
+      const activeExts = data.extensions || [];
       const nextSite = { ...DEFAULT_SITE, ...(data.site || {}) };
       setModules(activeMods);
       setDefaultHomeModule(data.default_home || activeMods.find((m) => Boolean(m.is_default_home)) || null);
-      setActiveExtensions(new Set((data.extensions || []).map((ext) => ext.identifier)));
+      setExtensions(activeExts);
+      setActiveExtensions(new Set(activeExts.map((ext) => ext.identifier)));
       setSite(nextSite);
       if (typeof document !== 'undefined' && nextSite.site_name) {
         document.title = nextSite.site_name;
@@ -63,7 +67,7 @@ export function BootstrapProvider({ children }) {
   }, [refresh]);
 
   return (
-    <BootstrapContext.Provider value={{ modules, defaultHomeModule, activeExtensions, site, isLoading, refresh }}>
+    <BootstrapContext.Provider value={{ modules, defaultHomeModule, extensions, activeExtensions, site, isLoading, refresh }}>
       {children}
     </BootstrapContext.Provider>
   );

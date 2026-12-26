@@ -14,6 +14,8 @@ class ExtensionRegistry extends Model
     protected $fillable = [
         'identifier',
         'name',
+        'slot',
+        'entry_url',
         'is_active',
     ];
 

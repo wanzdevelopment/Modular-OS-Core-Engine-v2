@@ -36,7 +36,7 @@ class ModuleRegistryController extends Controller
             ->get();
 
         $extensions = ExtensionRegistry::active()
-            ->select(['id', 'identifier', 'name', 'is_active'])
+            ->select(['id', 'identifier', 'name', 'slot', 'entry_url', 'is_active'])
             ->get();
 
         return response()->json([

@@ -5,6 +5,7 @@ import { Activity, ExternalLink, Globe, Layers, LayoutGrid, Puzzle, Users, X } f
 import { Header } from '../components/Header';
 import { BrandMark } from '../components/BrandMark';
 import { useBootstrap } from '../core/BootstrapContext';
+import { ExtensionSlot } from '../core/ExtensionSlot';
 
 export function AdminLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -150,6 +151,7 @@ export function AdminLayout({ children }) {
       <div className="mos-shell-col">
         <Header onToggleSidebar={() => setSidebarOpen((v) => !v)} />
         <main className="mos-main">
+          <ExtensionSlot slot="workspace-banner" />
           {children || <Outlet />}
         </main>
         <footer className="mos-footer">

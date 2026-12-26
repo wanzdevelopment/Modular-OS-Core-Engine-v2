@@ -80,7 +80,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
   const [moduleForm, setModuleForm] = useState(EMPTY_MODULE_FORM);
   const [editModuleForm, setEditModuleForm] = useState(EMPTY_MODULE_FORM);
-  const [extForm, setExtForm] = useState({ identifier: '', name: '' });
+  const [extForm, setExtForm] = useState({ identifier: '', name: '', slot: '', entry_url: '' });
   const [userForm, setUserForm] = useState(EMPTY_USER_FORM);
   const [editUserForm, setEditUserForm] = useState(EMPTY_USER_FORM);
 
@@ -253,10 +253,11 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const handleCreateExtension = (e) => {
     e.preventDefault();
     runAction('create-ext', async () => {
-      const res = await api.post('/admin/extensions', extForm);
+      const payload = { ...extForm, slot: extForm.slot || null, entry_url: extForm.entry_url || null };
+      const res = await api.post('/admin/extensions', payload);
       notifyChange(res.message);
       setShowAddExtModal(false);
-      setExtForm({ identifier: '', name: '' });
+      setExtForm({ identifier: '', name: '', slot: '', entry_url: '' });
     });
   };
 

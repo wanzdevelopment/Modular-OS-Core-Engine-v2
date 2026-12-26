@@ -334,4 +334,47 @@ class CoreAdminControllerTest extends TestCase
             ModuleRegistry::where('module_id', $moduleId)->delete();
         }
     }
+
+    public function test_extension_slot_and_entry_url_validation_and_bootstrap(): void
+    {
+        $identifier = 'banner-ext-' . time();
+
+        try {
+            $this->withHeaders($this->adminHeaders())
+                ->postJson('/api/admin/extensions', [
+                    'identifier' => $identifier,
+                    'name' => 'Bad Slot Ext',
+                    'slot' => 'unknown-slot',
+                ])
+                ->assertStatus(422);
+
+            $this->withHeaders($this->adminHeaders())
+                ->postJson('/api/admin/extensions', [
+                    'identifier' => $identifier,
+                    'name' => 'XSS Ext',
+                    'slot' => 'workspace-banner',
+                    'entry_url' => 'javascript:alert(1)',
+                ])
+                ->assertStatus(422);
+
+            $this->withHeaders($this->adminHeaders())
+                ->postJson('/api/admin/extensions', [
+                    'identifier' => $identifier,
+                    'name' => 'Banner Ext',
+                    'slot' => 'workspace-banner',
+                    'entry_url' => '/modules/banner/widget.mjs',
+                ])
+                ->assertStatus(201)
+                ->assertJsonPath('extension.slot', 'workspace-banner')
+                ->assertJsonPath('extension.entry_url', '/modules/banner/widget.mjs');
+
+            $boot = $this->getJson('/api/bootstrap')->assertStatus(200);
+            $ext = collect($boot->json('extensions'))->firstWhere('identifier', $identifier);
+            $this->assertNotNull($ext);
+            $this->assertSame('workspace-banner', $ext['slot']);
+            $this->assertSame('/modules/banner/widget.mjs', $ext['entry_url']);
+        } finally {
+            ExtensionRegistry::where('identifier', $identifier)->delete();
+        }
+    }
 }
