@@ -73,6 +73,9 @@ jobs:
         run: |
           docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && vendor/bin/phpunit --testdox"
 
+      - name: Re-seed Clean State Before E2E
+        run: docker compose exec -T laravel-core php artisan db:seed --force
+
       - name: Smoke Checks (Port 80 + Security Gates)
         run: |
           curl -sf http://localhost/api/core/health | grep -q '"status":"ok"'

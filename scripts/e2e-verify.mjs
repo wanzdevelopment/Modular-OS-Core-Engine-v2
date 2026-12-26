@@ -63,7 +63,7 @@ async function run() {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
   });
-  assert.equal(loginRes.status, 200, 'CAMS login must succeed');
+  assert.equal(loginRes.status, 200, `CAMS login must succeed (got ${loginRes.status}: ${loginRes.status !== 200 ? await loginRes.text() : ''})`);
   const { token } = await loginRes.json();
   assert.ok(token, 'JWT token must be issued');
 
@@ -97,7 +97,7 @@ async function run() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sender: 'ci-e2e', message: marker }),
     });
-    assert.equal(emitRes.status, 201, 'starter-emitter BFF emit must return 201');
+    assert.equal(emitRes.status, 201, `starter-emitter BFF emit must return 201 (got ${emitRes.status}: ${emitRes.status !== 201 ? await emitRes.text() : ''})`);
 
     // 6. Verify SSE stream receives the exact event in real time
     let matched = false;
@@ -115,7 +115,7 @@ async function run() {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     });
-    assert.equal(logoutRes.status, 200, 'CAMS logout must succeed');
+    assert.equal(logoutRes.status, 200, `CAMS logout must succeed (got ${logoutRes.status}: ${logoutRes.status !== 200 ? await logoutRes.text() : ''})`);
 
     let revoked = false;
     for (let i = 0; i < 5; i++) {

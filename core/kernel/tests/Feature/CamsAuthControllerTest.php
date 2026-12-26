@@ -20,6 +20,16 @@ class CamsAuthControllerTest extends TestCase
         User::where('email', 'banned@modular-os.internal')->delete();
     }
 
+    protected function tearDown(): void
+    {
+        User::whereIn('email', [
+            'admin@modular-os.internal',
+            'testuser@modular-os.internal',
+            'banned@modular-os.internal',
+        ])->delete();
+        parent::tearDown();
+    }
+
     public function test_superadmin_auto_creation_blocked_when_config_disabled(): void
     {
         $response = $this->postJson('/api/extensions/cams/login', [
