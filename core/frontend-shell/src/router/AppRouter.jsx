@@ -98,11 +98,8 @@ export function AppRouter() {
           }
         />
         <Route path="registry" element={<AdminDashboard onRefresh={fetchModules} />} />
-        <Route path="module-view/:moduleId" element={<ModuleRouteWrapper modules={modules} />} />
       </Route>
 
-      <Route path="/portal" element={<Navigate to="/admin/hub" replace />} />
-      <Route path="/core-admin" element={<Navigate to="/admin/registry" replace />} />
       <Route path="/m/:moduleId" element={<AdminLayout><ModuleRouteWrapper modules={modules} /></AdminLayout>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

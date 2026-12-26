@@ -35,6 +35,10 @@ class ApiClient {
       const data = await response.json().catch(() => null);
 
       if (!response.ok) {
+        if (response.status === 401 && headers['Authorization'] && !endpoint.includes('/extensions/cams/login')) {
+          CoreAuth.clearToken();
+          CoreAuth.requireLogin();
+        }
         const error = new Error(data?.message || `HTTP ${response.status}: Yêu cầu thất bại.`);
         error.status = response.status;
         error.data = data;

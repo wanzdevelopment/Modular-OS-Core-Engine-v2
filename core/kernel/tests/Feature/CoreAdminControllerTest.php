@@ -144,6 +144,16 @@ class CoreAdminControllerTest extends TestCase
         $this->assertArrayNotHasKey('secret_key', $response->json('module'));
         $this->assertArrayNotHasKey('secret_key_encrypted', $response->json('module'));
 
+        $createdId = $response->json('module.id');
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/modules/{$createdId}", [
+                'allowed_events' => ['DEMO_PING', 'DEMO_*'],
+                'allowed_scopes' => ['public', 'user'],
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('module.allowed_events', ['DEMO_PING', 'DEMO_*'])
+            ->assertJsonPath('module.allowed_scopes', ['public', 'user']);
+
         ModuleRegistry::where('module_id', $moduleId)->delete();
     }
 
@@ -233,5 +243,27 @@ class CoreAdminControllerTest extends TestCase
             ->assertJsonStructure(['success', 'logs']);
 
         $ext->delete();
+    }
+
+    public function test_cams_extension_cannot_be_disabled_or_deleted(): void
+    {
+        $cams = ExtensionRegistry::firstOrCreate(
+            ['identifier' => 'cams'],
+            ['name' => 'Core Account Management System', 'is_active' => true]
+        );
+        if (!$cams->is_active) {
+            $cams->is_active = true;
+            $cams->save();
+        }
+
+        $this->withHeaders($this->adminHeaders())
+            ->putJson("/api/admin/extensions/{$cams->id}/toggle")
+            ->assertStatus(422)
+            ->assertJson(['error_code' => 'PROTECTED_EXTENSION']);
+
+        $this->withHeaders($this->adminHeaders())
+            ->deleteJson("/api/admin/extensions/{$cams->id}")
+            ->assertStatus(422)
+            ->assertJson(['error_code' => 'PROTECTED_EXTENSION']);
     }
 }

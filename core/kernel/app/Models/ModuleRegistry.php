@@ -22,6 +22,8 @@ class ModuleRegistry extends Model
         'is_active',
         'is_default_home',
         'requires_auth',
+        'allowed_events',
+        'allowed_scopes',
     ];
 
     protected $hidden = [
@@ -33,6 +35,8 @@ class ModuleRegistry extends Model
         'is_default_home' => 'boolean',
         'requires_auth' => 'boolean',
         'secret_key_encrypted' => 'encrypted',
+        'allowed_events' => 'array',
+        'allowed_scopes' => 'array',
     ];
 
     protected $appends = [

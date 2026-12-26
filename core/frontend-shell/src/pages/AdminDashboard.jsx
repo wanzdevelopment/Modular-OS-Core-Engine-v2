@@ -14,9 +14,17 @@ const EMPTY_MODULE_FORM = {
   frontend_type: 'iframe',
   remote_entry_url: '',
   secret_key: '',
+  allowed_events_text: '',
   requires_auth: false,
   is_default_home: false,
 };
+
+function parseAllowedEvents(text) {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return null;
+  const list = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  return list.length > 0 ? list : null;
+}
 
 const VALID_TABS = new Set(['modules', 'extensions', 'health']);
 
@@ -94,6 +102,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       'MODULE_HOME_CHANGED',
       'EXTENSION_REGISTERED',
       'EXTENSION_STATUS_CHANGED',
+      'EXTENSION_DELETED',
       'STARTER_MESSAGE_SENT',
       'USER_PROFILE_UPDATED',
     ];
@@ -136,7 +145,8 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const handleCreateModule = (e) => {
     e.preventDefault();
     runAction('create-module', async () => {
-      const payload = { ...moduleForm };
+      const payload = { ...moduleForm, allowed_events: parseAllowedEvents(moduleForm.allowed_events_text) };
+      delete payload.allowed_events_text;
       if (!payload.secret_key) delete payload.secret_key;
       const res = await api.post('/admin/modules', payload);
       notifyChange(res.message);
@@ -157,6 +167,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       frontend_type: mod.frontend_type || 'iframe',
       remote_entry_url: mod.remote_entry_url || mod.url || '',
       secret_key: '',
+      allowed_events_text: Array.isArray(mod.allowed_events) ? mod.allowed_events.join(', ') : '',
       requires_auth: Boolean(mod.requires_auth),
       is_default_home: Boolean(mod.is_default_home),
     });
@@ -166,7 +177,8 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     e.preventDefault();
     if (!editingModule) return;
     runAction(`edit-mod-${editingModule.id}`, async () => {
-      const payload = { ...editModuleForm };
+      const payload = { ...editModuleForm, allowed_events: parseAllowedEvents(editModuleForm.allowed_events_text) };
+      delete payload.allowed_events_text;
       if (!payload.secret_key) delete payload.secret_key;
       const res = await api.put(`/admin/modules/${editingModule.id}`, payload);
       notifyChange(res.message);

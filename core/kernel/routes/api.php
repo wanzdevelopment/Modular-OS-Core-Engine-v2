@@ -16,7 +16,9 @@ use Illuminate\Support\Facades\Route;
 // 1. HEALTH CHECK & BOOTSTRAP DISCOVERY (Public)
 Route::get('/health', [ModuleRegistryController::class, 'health']);
 Route::get('/bootstrap', [ModuleRegistryController::class, 'bootstrap']);
-Route::get('/modules', [ModuleRegistryController::class, 'index']);
+
+// 1b. SINGLE-USE SSE TICKET (CAMS JWT required; prevents JWT exposure in stream URLs)
+Route::post('/events/ticket', [EventBusController::class, 'issueSseTicket'])->middleware(['cams.auth']);
 
 // 2. ZERO-TRUST M2M EVENT BUS GATEWAY (HMAC + Timestamp + Nonce)
 Route::middleware([GatekeeperMiddleware::class])->group(function () {

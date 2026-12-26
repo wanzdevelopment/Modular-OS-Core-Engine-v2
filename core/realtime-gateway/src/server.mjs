@@ -1,6 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
-import { encodeRespCommand, parseRespFrame, redisExists } from './resp.mjs';
+import { encodeRespCommand, parseRespFrame, RedisCommandClient } from './resp.mjs';
 import { canReceiveEvent, revokeClientsByJti, verifyJwt } from './auth.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
@@ -10,8 +10,11 @@ const REDIS_PASSWORD = process.env.REDIS_PASSWORD || '';
 const REDIS_CHANNEL = process.env.REDIS_CHANNEL || 'modular_os_events';
 const REVOCATION_CHANNEL = process.env.REDIS_REVOCATION_CHANNEL || 'modular_os_auth_revocations';
 const REVOKED_PREFIX = 'cams:revoked:';
+const SSE_TICKET_PREFIX = 'sse:ticket:';
+const MAX_CLIENTS = Math.max(1, Number.parseInt(process.env.MAX_CLIENTS || '1000', 10));
 const JWT_SECRET = process.env.JWT_SECRET || '';
 const JWT_ISSUER = process.env.JWT_ISSUER || 'modular-os-kernel';
+const TICKET_HEX_RE = /^[a-f0-9]{32,128}$/i;
 
 if (JWT_SECRET.length < 32) {
   console.error('[realtime-gateway] FATAL: JWT_SECRET must be at least 32 characters.');
@@ -19,10 +22,30 @@ if (JWT_SECRET.length < 32) {
 }
 
 const clients = new Set();
+const redisCmd = new RedisCommandClient({
+  host: REDIS_HOST,
+  port: REDIS_PORT,
+  password: REDIS_PASSWORD,
+});
+
 let redisConnected = false;
 let redisSocket = null;
 let reconnectTimer = null;
 let retryDelayMs = 1000;
+
+function writeSafe(client, chunk) {
+  if (client.res.writableEnded || client.res.destroyed) {
+    clients.delete(client);
+    return false;
+  }
+  try {
+    client.res.write(chunk);
+    return true;
+  } catch {
+    clients.delete(client);
+    return false;
+  }
+}
 
 function broadcast(rawMessage) {
   let eventData;
@@ -35,7 +58,7 @@ function broadcast(rawMessage) {
   const frame = `event: MODULAR_OS_EVENT\ndata: ${rawMessage}\n\n`;
   for (const client of clients) {
     if (canReceiveEvent(client.user, eventData)) {
-      client.res.write(frame);
+      writeSafe(client, frame);
     }
   }
 }
@@ -114,12 +137,44 @@ function connectRedis() {
   });
 }
 
-function extractToken(req, urlObj) {
-  const auth = req.headers.authorization;
-  if (auth && auth.startsWith('Bearer ')) {
-    return auth.slice(7).trim();
+async function authenticateStreamRequest(req, urlObj) {
+  const ticket = urlObj.searchParams.get('ticket');
+  if (ticket !== null) {
+    if (!TICKET_HEX_RE.test(ticket)) {
+      return { ok: false, status: 401, error_code: 'INVALID_OR_EXPIRED_TICKET' };
+    }
+    let rawClaims;
+    try {
+      rawClaims = await redisCmd.send(['GETDEL', `${SSE_TICKET_PREFIX}${ticket}`]);
+    } catch (err) {
+      console.error('[realtime-gateway] Ticket lookup failed:', err.message);
+      return { ok: false, status: 503, error_code: 'AUTH_CHECK_UNAVAILABLE' };
+    }
+    if (!rawClaims || typeof rawClaims !== 'string') {
+      return { ok: false, status: 401, error_code: 'INVALID_OR_EXPIRED_TICKET' };
+    }
+    let user;
+    try {
+      user = JSON.parse(rawClaims);
+    } catch {
+      return { ok: false, status: 401, error_code: 'INVALID_OR_EXPIRED_TICKET' };
+    }
+    if (!user || !user.sub) {
+      return { ok: false, status: 401, error_code: 'INVALID_OR_EXPIRED_TICKET' };
+    }
+    return { ok: true, user };
   }
-  return urlObj.searchParams.get('token') || '';
+
+  // Only Authorization header is accepted for direct JWT auth (never ?token= query param).
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error_code: 'INVALID_OR_MISSING_TOKEN' };
+  }
+  const user = verifyJwt(auth.slice(7).trim(), JWT_SECRET, JWT_ISSUER);
+  if (!user) {
+    return { ok: false, status: 401, error_code: 'INVALID_OR_MISSING_TOKEN' };
+  }
+  return { ok: true, user };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -127,28 +182,29 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && urlObj.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok', redisConnected, clients: clients.size }));
+    res.end(JSON.stringify({ status: 'ok', redisConnected, clients: clients.size, maxClients: MAX_CLIENTS }));
     return;
   }
 
   if (req.method === 'GET' && (urlObj.pathname === '/events/stream' || urlObj.pathname === '/api/core/events/stream')) {
-    const token = extractToken(req, urlObj);
-    const user = verifyJwt(token, JWT_SECRET, JWT_ISSUER);
-    if (!user) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, error_code: 'INVALID_OR_MISSING_TOKEN' }));
+    if (clients.size >= MAX_CLIENTS) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error_code: 'TOO_MANY_CONNECTIONS' }));
       return;
     }
 
+    const authResult = await authenticateStreamRequest(req, urlObj);
+    if (!authResult.ok) {
+      res.writeHead(authResult.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error_code: authResult.error_code }));
+      return;
+    }
+
+    const { user } = authResult;
     if (user.jti) {
       try {
-        const revoked = await redisExists({
-          host: REDIS_HOST,
-          port: REDIS_PORT,
-          password: REDIS_PASSWORD,
-          key: `${REVOKED_PREFIX}${user.jti}`,
-        });
-        if (revoked) {
+        const reply = await redisCmd.send(['EXISTS', `${REVOKED_PREFIX}${user.jti}`]);
+        if (typeof reply === 'number' && reply >= 1) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ success: false, error_code: 'TOKEN_REVOKED' }));
           return;
@@ -171,7 +227,8 @@ const server = http.createServer(async (req, res) => {
     const client = { res, user };
     clients.add(client);
 
-    res.write(
+    writeSafe(
+      client,
       `event: endpoint_connected\ndata: ${JSON.stringify({
         status: 'connected',
         stream: 'realtime-gateway',
@@ -180,7 +237,9 @@ const server = http.createServer(async (req, res) => {
     );
 
     const heartbeat = setInterval(() => {
-      res.write(': ping\n\n');
+      if (!writeSafe(client, ': ping\n\n')) {
+        clearInterval(heartbeat);
+      }
     }, 25000);
 
     req.on('close', () => {
@@ -201,9 +260,12 @@ server.listen(PORT, '0.0.0.0', () => {
 });
 
 function shutdown() {
-  for (const client of clients) client.res.end();
+  for (const client of clients) {
+    if (!client.res.writableEnded && !client.res.destroyed) client.res.end();
+  }
   clients.clear();
   redisSocket?.destroy();
+  redisCmd.close();
   server.close(() => process.exit(0));
 }
 

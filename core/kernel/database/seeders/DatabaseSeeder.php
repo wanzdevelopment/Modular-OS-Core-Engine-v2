@@ -44,6 +44,8 @@ class DatabaseSeeder extends Seeder
                 'is_active' => true,
                 'is_default_home' => false,
                 'requires_auth' => false,
+                'allowed_events' => ['STARTER_MESSAGE_SENT'],
+                'allowed_scopes' => ['public'],
             ]
         );
 
@@ -56,6 +58,8 @@ class DatabaseSeeder extends Seeder
                 'is_active' => true,
                 'is_default_home' => false,
                 'requires_auth' => false,
+                'allowed_events' => [],
+                'allowed_scopes' => [],
             ]
         );
 

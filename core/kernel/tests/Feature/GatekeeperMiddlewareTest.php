@@ -199,4 +199,93 @@ class GatekeeperMiddlewareTest extends TestCase
 
         $user->delete();
     }
+
+    public function test_reserved_core_events_are_rejected(): void
+    {
+        foreach (['MODULE_DELETED', 'USER_PROFILE_UPDATED', 'core_internal'] as $eventName) {
+            $data = ['event' => $eventName, 'payload' => []];
+            $payload = json_encode($data);
+            $ts = (string) time();
+            $nonce = 'nonce_' . Str::random(16);
+
+            $this->withHeaders([
+                'X-Module-ID' => $this->testModuleId,
+                'X-Timestamp' => $ts,
+                'X-Nonce' => $nonce,
+                'X-HMAC-Signature' => $this->signCanonical('POST', '/api/event-bus/publish', $ts, $nonce, $payload),
+            ])->postJson('/api/event-bus/publish', $data)
+                ->assertStatus(403)
+                ->assertJson(['error_code' => 'RESERVED_CORE_EVENT']);
+        }
+    }
+
+    public function test_allowed_events_and_allowed_scopes_acl_are_enforced(): void
+    {
+        $send = function (array $data) {
+            $payload = json_encode($data);
+            $ts = (string) time();
+            $nonce = 'nonce_' . Str::random(16);
+            return $this->withHeaders([
+                'X-Module-ID' => $this->testModuleId,
+                'X-Timestamp' => $ts,
+                'X-Nonce' => $nonce,
+                'X-HMAC-Signature' => $this->signCanonical('POST', '/api/event-bus/publish', $ts, $nonce, $payload),
+            ])->postJson('/api/event-bus/publish', $data);
+        };
+
+        // Whitelist ['ALLOWED_ONE'] permits ALLOWED_ONE and denies OTHER_EVENT
+        $this->module->allowed_events = ['ALLOWED_ONE'];
+        $this->module->save();
+        $send(['event' => 'ALLOWED_ONE', 'payload' => []])->assertStatus(201);
+        $send(['event' => 'OTHER_EVENT', 'payload' => []])
+            ->assertStatus(403)
+            ->assertJson(['error_code' => 'EVENT_NOT_ALLOWED']);
+
+        // Empty whitelist [] denies all publishing
+        $this->module->allowed_events = [];
+        $this->module->save();
+        $send(['event' => 'ALLOWED_ONE', 'payload' => []])
+            ->assertStatus(403)
+            ->assertJson(['error_code' => 'EVENT_NOT_ALLOWED']);
+
+        // Admin scope denied by default, allowed when explicitly listed
+        $this->module->allowed_events = ['ALLOWED_ONE'];
+        $this->module->allowed_scopes = null;
+        $this->module->save();
+        $send(['event' => 'ALLOWED_ONE', 'payload' => [], 'scope' => 'admin'])
+            ->assertStatus(403)
+            ->assertJson(['error_code' => 'SCOPE_NOT_ALLOWED']);
+
+        $this->module->allowed_scopes = ['public', 'admin'];
+        $this->module->save();
+        $send(['event' => 'ALLOWED_ONE', 'payload' => [], 'scope' => 'admin'])
+            ->assertStatus(201);
+    }
+
+    public function test_issue_sse_ticket_requires_auth(): void
+    {
+        $this->postJson('/api/events/ticket')->assertStatus(401);
+
+        $user = User::create([
+            'email' => 'sse-ticket-test@modular-os.internal',
+            'password' => Hash::make('SecretPass123!'),
+            'display_name' => 'Ticket User',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        try {
+            $token = app(JwtTokenService::class)->issue($user)['token'];
+            $res = $this->withHeader('Authorization', 'Bearer ' . $token)
+                ->postJson('/api/events/ticket');
+
+            // In container tests Redis is connected (201); without Redis returns 503.
+            $this->assertContains($res->status(), [201, 503]);
+            if ($res->status() === 201) {
+                $res->assertJsonStructure(['success', 'ticket', 'expires_in']);
+            }
+        } finally {
+            $user->delete();
+        }
+    }
 }

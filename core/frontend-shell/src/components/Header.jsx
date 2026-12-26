@@ -15,10 +15,10 @@ function buildBreadcrumbs(location) {
   const path = location.pathname;
   const tab = new URLSearchParams(location.search).get('tab') || 'modules';
 
-  if (path === '/admin/hub' || path === '/portal') {
+  if (path === '/admin/hub') {
     return [{ label: 'Portal Hub' }];
   }
-  if (path.startsWith('/admin/registry') || path === '/admin' || path === '/core-admin') {
+  if (path.startsWith('/admin/registry') || path === '/admin') {
     return [
       { label: 'Control Plane', to: '/admin/registry?tab=modules' },
       { label: TAB_LABELS[tab] || 'Modules' },

@@ -49,8 +49,14 @@ export function revokeClientsByJti(clients, jti) {
   let removed = 0;
   for (const client of Array.from(clients)) {
     if (client.user?.jti === jti) {
-      client.res.write('event: session_revoked\ndata: {"reason":"logged_out"}\n\n');
-      client.res.end();
+      if (!client.res.writableEnded && !client.res.destroyed) {
+        try {
+          client.res.write('event: session_revoked\ndata: {"reason":"logged_out"}\n\n');
+          client.res.end();
+        } catch {
+          // Ignore already closed sockets during revocation fan-out.
+        }
+      }
       clients.delete(client);
       removed++;
     }

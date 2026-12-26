@@ -78,12 +78,27 @@ async function run() {
   assert.equal('secret_key' in emitter, false, 'secret_key must never be exposed');
   assert.equal('secret_key_encrypted' in emitter, false, 'secret_key_encrypted must never be exposed');
 
-  // 4. Open live SSE stream
+  // 4. Verify ?token= query param is rejected, then issue a single-use SSE ticket
+  const queryTokenSse = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`);
+  assert.equal(queryTokenSse.status, 401, 'SSE stream must reject JWT in query string');
+
+  const ticketRes = await fetch(`${BASE_URL}/api/core/events/ticket`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(ticketRes.status, 201, `SSE ticket endpoint must return 201 (got ${ticketRes.status})`);
+  const { ticket } = await ticketRes.json();
+  assert.ok(ticket, 'One-time SSE ticket must be returned');
+
   const abortController = new AbortController();
-  const sseRes = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`, {
+  const sseRes = await fetch(`${BASE_URL}/api/core/events/stream?ticket=${encodeURIComponent(ticket)}`, {
     signal: abortController.signal,
   });
-  assert.equal(sseRes.status, 200, 'Authenticated SSE stream must open');
+  assert.equal(sseRes.status, 200, 'Authenticated SSE stream with ticket must open');
+
+  const replayTicketSse = await fetch(`${BASE_URL}/api/core/events/stream?ticket=${encodeURIComponent(ticket)}`);
+  assert.equal(replayTicketSse.status, 401, 'Consumed SSE ticket must be rejected on reuse');
+
   const sse = createSseReader(sseRes);
 
   try {
@@ -128,7 +143,15 @@ async function run() {
     }
     assert.equal(revoked, true, 'Open SSE stream must receive session_revoked immediately on logout');
 
-    const postLogoutSse = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`);
+    const postLogoutTicket = await fetch(`${BASE_URL}/api/core/events/ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    });
+    assert.equal(postLogoutTicket.status, 401, 'Revoked JWT must be rejected on SSE ticket endpoint');
+
+    const postLogoutSse = await fetch(`${BASE_URL}/api/core/events/stream`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     assert.equal(postLogoutSse.status, 401, 'Revoked JWT must be rejected on new SSE connect');
 
     const postLogoutAdmin = await fetch(`${BASE_URL}/api/core/admin/modules`, {
@@ -136,7 +159,7 @@ async function run() {
     });
     assert.equal(postLogoutAdmin.status, 401, 'Revoked JWT must be rejected on admin API');
 
-    console.log('[e2e] PASS: Anti-Mesh BFF -> Gatekeeper -> Redis -> SSE -> Live JWT Revocation verified.');
+    console.log('[e2e] PASS: Anti-Mesh BFF -> Gatekeeper -> Redis -> Single-Use Ticket SSE -> Live JWT Revocation verified.');
   } finally {
     await sse.cancel();
     abortController.abort();

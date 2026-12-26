@@ -9,6 +9,7 @@ use App\Services\EventBusService;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -17,6 +18,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class CoreAdminController extends Controller
 {
+    private const PROTECTED_EXTENSIONS = ['cams'];
+
     protected EventBusService $eventBus;
 
     public function __construct(EventBusService $eventBus)
@@ -122,6 +125,10 @@ class CoreAdminController extends Controller
             'requires_auth' => ['boolean'],
             'is_active' => ['boolean'],
             'is_default_home' => ['boolean'],
+            'allowed_events' => ['nullable', 'array'],
+            'allowed_events.*' => ['string', 'max:100'],
+            'allowed_scopes' => ['nullable', 'array'],
+            'allowed_scopes.*' => ['in:public,user,admin'],
         ]);
 
         $url = trim((string) ($validated['remote_entry_url'] ?? $validated['url'] ?? ''));
@@ -129,21 +136,25 @@ class CoreAdminController extends Controller
             ? (string) $validated['secret_key']
             : $this->generateModuleSecret();
 
-        if (!empty($validated['is_default_home'])) {
-            ModuleRegistry::query()->update(['is_default_home' => false]);
-        }
+        $module = DB::transaction(function () use ($validated, $url, $plainSecret) {
+            if (!empty($validated['is_default_home'])) {
+                ModuleRegistry::query()->update(['is_default_home' => false]);
+            }
 
-        $module = ModuleRegistry::create([
-            'module_id' => $validated['module_id'],
-            'name' => $validated['name'],
-            'frontend_type' => $validated['frontend_type'] ?? 'iframe',
-            'remote_entry_url' => $url,
-            'secret_key_encrypted' => $plainSecret,
-            'secret_key_preview' => $this->makeSecretPreview($plainSecret),
-            'requires_auth' => $validated['requires_auth'] ?? false,
-            'is_active' => $validated['is_active'] ?? true,
-            'is_default_home' => $validated['is_default_home'] ?? false,
-        ]);
+            return ModuleRegistry::create([
+                'module_id' => $validated['module_id'],
+                'name' => $validated['name'],
+                'frontend_type' => $validated['frontend_type'] ?? 'iframe',
+                'remote_entry_url' => $url,
+                'secret_key_encrypted' => $plainSecret,
+                'secret_key_preview' => $this->makeSecretPreview($plainSecret),
+                'requires_auth' => $validated['requires_auth'] ?? false,
+                'is_active' => $validated['is_active'] ?? true,
+                'is_default_home' => $validated['is_default_home'] ?? false,
+                'allowed_events' => array_key_exists('allowed_events', $validated) ? $validated['allowed_events'] : null,
+                'allowed_scopes' => array_key_exists('allowed_scopes', $validated) ? $validated['allowed_scopes'] : null,
+            ]);
+        });
 
         $this->eventBus->publish(
             'MODULE_REGISTERED',
@@ -179,10 +190,14 @@ class CoreAdminController extends Controller
             'secret_key' => ['sometimes', 'nullable', 'string', 'min:16', 'max:255'],
             'requires_auth' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
+            'allowed_events' => ['sometimes', 'nullable', 'array'],
+            'allowed_events.*' => ['string', 'max:100'],
+            'allowed_scopes' => ['sometimes', 'nullable', 'array'],
+            'allowed_scopes.*' => ['in:public,user,admin'],
         ]);
 
         $updates = [];
-        foreach (['name', 'frontend_type', 'requires_auth', 'is_active'] as $field) {
+        foreach (['name', 'frontend_type', 'requires_auth', 'is_active', 'allowed_events', 'allowed_scopes'] as $field) {
             if (array_key_exists($field, $validated)) {
                 $updates[$field] = $validated[$field];
             }
@@ -315,10 +330,12 @@ class CoreAdminController extends Controller
             ], Response::HTTP_BAD_REQUEST);
         }
 
-        ModuleRegistry::where('id', '!=', $id)->update(['is_default_home' => false]);
+        DB::transaction(function () use ($id, $targetModule) {
+            ModuleRegistry::where('id', '!=', $id)->update(['is_default_home' => false]);
 
-        $targetModule->is_default_home = true;
-        $targetModule->save();
+            $targetModule->is_default_home = true;
+            $targetModule->save();
+        });
 
         $this->eventBus->publish(
             'MODULE_HOME_CHANGED',
@@ -407,6 +424,15 @@ class CoreAdminController extends Controller
     public function toggleExtension($id)
     {
         $extension = ExtensionRegistry::findOrFail($id);
+
+        if ($extension->is_active && in_array($extension->identifier, self::PROTECTED_EXTENSIONS, true)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'PROTECTED_EXTENSION',
+                'message' => "Core extension [{$extension->identifier}] cannot be disabled because it powers authentication.",
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         $extension->is_active = !$extension->is_active;
         $extension->save();
         Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $extension->identifier);
@@ -433,9 +459,25 @@ class CoreAdminController extends Controller
     public function deleteExtension($id)
     {
         $extension = ExtensionRegistry::findOrFail($id);
+
+        if (in_array($extension->identifier, self::PROTECTED_EXTENSIONS, true)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'PROTECTED_EXTENSION',
+                'message' => "Core extension [{$extension->identifier}] cannot be deleted.",
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $identifier = $extension->identifier;
         $name = $extension->name;
-        Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $extension->identifier);
+        Cache::forget(CheckExtensionActiveMiddleware::CACHE_PREFIX . $identifier);
         $extension->delete();
+
+        $this->eventBus->publish(
+            'EXTENSION_DELETED',
+            ['identifier' => $identifier],
+            'core-admin'
+        );
 
         return response()->json([
             'success' => true,

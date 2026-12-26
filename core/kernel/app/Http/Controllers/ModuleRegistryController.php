@@ -25,22 +25,6 @@ class ModuleRegistryController extends Controller
     ];
 
     /**
-     * GET /api/modules
-     */
-    public function index()
-    {
-        $modules = ModuleRegistry::active()
-            ->select(self::PUBLIC_MODULE_FIELDS)
-            ->get();
-
-        return response()->json([
-            'success' => true,
-            'modules' => $modules,
-            'default_home' => $modules->firstWhere('is_default_home', true),
-        ]);
-    }
-
-    /**
      * GET /api/bootstrap
      * Single boot call for Host Shell: active modules, default home, and active extensions.
      */

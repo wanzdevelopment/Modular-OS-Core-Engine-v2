@@ -32,8 +32,8 @@ export function AdminLayout({ children }) {
   }, [sidebarOpen]);
 
   const tab = new URLSearchParams(location.search).get('tab') || 'modules';
-  const isHub = location.pathname === '/admin/hub' || location.pathname === '/portal';
-  const isRegistry = location.pathname === '/admin/registry' || location.pathname === '/admin' || location.pathname === '/core-admin';
+  const isHub = location.pathname === '/admin/hub';
+  const isRegistry = location.pathname === '/admin/registry' || location.pathname === '/admin';
 
   return (
     <div className="mos-app">

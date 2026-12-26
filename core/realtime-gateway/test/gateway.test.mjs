@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { createHmac } from 'node:crypto';
-import { encodeRespCommand, parseRespFrame, redisExists } from '../src/resp.mjs';
+import { encodeRespCommand, parseRespFrame, RedisCommandClient, redisExists } from '../src/resp.mjs';
 import { canReceiveEvent, revokeClientsByJti, verifyJwt } from '../src/auth.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
@@ -103,4 +103,62 @@ test('revokeClientsByJti disconnects only matching jti clients', () => {
   assert.equal(c1.ended, true);
   assert.ok(c1.events[0].includes('session_revoked'));
   assert.equal(c2.ended, false);
+});
+
+test('RedisCommandClient pipelines AUTH, EXISTS, GETDEL and reconnects after drop', async () => {
+  const store = new Map([['sse:ticket:abc123', '{"sub":"1"}'], ['cams:revoked:j1', '1']]);
+  let connections = 0;
+
+  const server = net.createServer((socket) => {
+    connections++;
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (true) {
+        const frame = parseRespFrame(buf, 0);
+        if (!frame) break;
+        buf = buf.subarray(frame.nextOffset);
+        const [cmd, key] = frame.value;
+        if (cmd === 'AUTH') {
+          socket.write('+OK\r\n');
+        } else if (cmd === 'EXISTS') {
+          socket.write(store.has(key) ? ':1\r\n' : ':0\r\n');
+        } else if (cmd === 'GETDEL') {
+          if (store.has(key)) {
+            const val = store.get(key);
+            store.delete(key);
+            socket.write(`$${Buffer.byteLength(val, 'utf8')}\r\n${val}\r\n`);
+          } else {
+            socket.write('$-1\r\n');
+          }
+        } else if (cmd === 'DROP') {
+          socket.destroy();
+          return;
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const client = new RedisCommandClient({ host: '127.0.0.1', port, password: 'pw', timeoutMs: 1000 });
+
+  try {
+    const [existsReply, firstTicket, secondTicket] = await Promise.all([
+      client.send(['EXISTS', 'cams:revoked:j1']),
+      client.send(['GETDEL', 'sse:ticket:abc123']),
+      client.send(['GETDEL', 'sse:ticket:abc123']),
+    ]);
+    assert.equal(existsReply, 1);
+    assert.equal(firstTicket, '{"sub":"1"}');
+    assert.equal(secondTicket, null);
+    assert.equal(connections, 1, 'must reuse one persistent socket');
+
+    await assert.rejects(() => client.send(['DROP']));
+    assert.equal(await client.send(['EXISTS', 'cams:revoked:j1']), 1, 'must reconnect cleanly after drop');
+    assert.equal(connections, 2);
+  } finally {
+    client.close();
+    server.close();
+  }
 });

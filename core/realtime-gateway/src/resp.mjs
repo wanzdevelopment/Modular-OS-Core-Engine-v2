@@ -1,7 +1,7 @@
 import net from 'node:net';
 
 /**
- * Minimal incremental RESP2 encoder/decoder for Redis Pub/Sub & revocation checks (zero dependencies).
+ * Minimal incremental RESP2 encoder/decoder for Redis Pub/Sub & commands (zero dependencies).
  */
 
 export function encodeRespCommand(args) {
@@ -62,57 +62,158 @@ export function parseRespFrame(buffer, offset = 0) {
 }
 
 /**
- * Run EXISTS <key> against Redis using a short-lived raw RESP2 socket.
+ * Persistent pipelined RESP2 command client (single reconnecting socket with FIFO queue).
  */
-export function redisExists({ host, port, password = '', key, timeoutMs = 2000 }) {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let buffer = Buffer.alloc(0);
-    let pendingAuth = Boolean(password);
-    const socket = net.createConnection({ host, port });
+export class RedisCommandClient {
+  constructor({ host, port, password = '', timeoutMs = 2000 }) {
+    this.host = host;
+    this.port = port;
+    this.password = password;
+    this.timeoutMs = timeoutMs;
+    this.socket = null;
+    this.buffer = Buffer.alloc(0);
+    this.inFlight = [];
+    this.pending = [];
+    this.closed = false;
+    this.connecting = false;
+    this.authenticated = false;
+  }
 
-    const finish = (fn, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      fn(value);
-    };
+  send(args, timeoutMs = this.timeoutMs) {
+    if (this.closed) {
+      return Promise.reject(new Error('Redis command client is closed'));
+    }
 
-    const timer = setTimeout(() => finish(reject, new Error('Redis EXISTS timed out')), timeoutMs);
+    return new Promise((resolve, reject) => {
+      const entry = {
+        args,
+        isAuth: false,
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          this._removeEntry(entry);
+          reject(new Error(`Redis ${args[0]} timed out`));
+        }, timeoutMs),
+      };
+
+      if (this.socket && !this.socket.destroyed && this.authenticated) {
+        this.inFlight.push(entry);
+        this.socket.write(encodeRespCommand(args));
+      } else {
+        this.pending.push(entry);
+        this._ensureConnected();
+      }
+    });
+  }
+
+  close() {
+    this.closed = true;
+    this._failAll(new Error('Redis command client closed'));
+    if (this.socket) {
+      this.socket.destroy();
+      this.socket = null;
+    }
+  }
+
+  _removeEntry(entry) {
+    const idxPending = this.pending.indexOf(entry);
+    if (idxPending !== -1) this.pending.splice(idxPending, 1);
+    const idxInFlight = this.inFlight.indexOf(entry);
+    if (idxInFlight !== -1) this.inFlight.splice(idxInFlight, 1);
+  }
+
+  _failAll(err) {
+    const all = [...this.inFlight, ...this.pending];
+    this.inFlight = [];
+    this.pending = [];
+    for (const entry of all) {
+      if (entry.timer) clearTimeout(entry.timer);
+      if (entry.reject) entry.reject(err);
+    }
+  }
+
+  _ensureConnected() {
+    if (this.closed || this.connecting || (this.socket && !this.socket.destroyed)) return;
+    this.connecting = true;
+    this.authenticated = false;
+    this.buffer = Buffer.alloc(0);
+
+    const socket = net.createConnection({ host: this.host, port: this.port });
+    this.socket = socket;
 
     socket.on('connect', () => {
-      if (password) socket.write(encodeRespCommand(['AUTH', password]));
-      socket.write(encodeRespCommand(['EXISTS', key]));
-      socket.write(encodeRespCommand(['QUIT']));
+      this.connecting = false;
+      if (this.password) {
+        this.inFlight.push({ isAuth: true, timer: null, resolve: null, reject: null });
+        socket.write(encodeRespCommand(['AUTH', this.password]));
+      }
+      this.authenticated = true;
+      this._flushPending();
     });
 
     socket.on('data', (chunk) => {
-      buffer = Buffer.concat([buffer, chunk]);
-      while (!settled) {
+      this.buffer = Buffer.concat([this.buffer, chunk]);
+      while (true) {
         let parsed;
         try {
-          parsed = parseRespFrame(buffer, 0);
+          parsed = parseRespFrame(this.buffer, 0);
         } catch (err) {
-          finish(reject, err);
+          socket.destroy(err);
           return;
         }
         if (!parsed) break;
-        buffer = buffer.subarray(parsed.nextOffset);
+        this.buffer = this.buffer.subarray(parsed.nextOffset);
 
-        if (parsed.value instanceof Error) {
-          finish(reject, parsed.value);
-          return;
-        }
-        if (pendingAuth) {
-          pendingAuth = false;
+        const entry = this.inFlight.shift();
+        if (!entry) continue;
+        if (entry.timer) clearTimeout(entry.timer);
+
+        if (entry.isAuth) {
+          if (parsed.value instanceof Error) {
+            socket.destroy(parsed.value);
+            return;
+          }
           continue;
         }
-        finish(resolve, typeof parsed.value === 'number' && parsed.value >= 1);
+
+        if (parsed.value instanceof Error) entry.reject(parsed.value);
+        else entry.resolve(parsed.value);
       }
     });
 
-    socket.on('error', (err) => finish(reject, err));
-    socket.on('close', () => finish(reject, new Error('Redis connection closed before EXISTS reply')));
-  });
+    socket.on('error', (err) => {
+      this.connecting = false;
+      this.authenticated = false;
+      this._failAll(err);
+    });
+
+    socket.on('close', () => {
+      this.connecting = false;
+      this.authenticated = false;
+      this.socket = null;
+      this._failAll(new Error('Redis connection closed'));
+    });
+  }
+
+  _flushPending() {
+    if (!this.socket || this.socket.destroyed) return;
+    while (this.pending.length > 0) {
+      const entry = this.pending.shift();
+      this.inFlight.push(entry);
+      this.socket.write(encodeRespCommand(entry.args));
+    }
+  }
+}
+
+/**
+ * Convenience helper for one-shot EXISTS checks.
+ */
+export async function redisExists({ host, port, password = '', key, timeoutMs = 2000 }) {
+  const client = new RedisCommandClient({ host, port, password, timeoutMs });
+  try {
+    const reply = await client.send(['EXISTS', key], timeoutMs);
+    return typeof reply === 'number' && reply >= 1;
+  } finally {
+    client.close();
+  }
 }

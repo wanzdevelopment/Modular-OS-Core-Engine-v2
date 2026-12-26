@@ -13,6 +13,12 @@ return [
         'nonce_ttl_seconds' => (int) env('GATEKEEPER_NONCE_TTL', 360),
     ],
 
+    'event_bus' => [
+        'reserved_prefixes' => ['MODULE_', 'EXTENSION_', 'USER_', 'CORE_', 'SYSTEM_'],
+        'default_allowed_scopes' => ['public'],
+        'sse_ticket_ttl_seconds' => (int) env('SSE_TICKET_TTL_SECONDS', 30),
+    ],
+
     'cams' => [
         'superadmin_enabled' => filter_var(env('CAMS_SUPERADMIN_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
         'superadmin_email' => env('CAMS_SUPERADMIN_EMAIL', 'admin@modular-os.internal'),

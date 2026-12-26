@@ -118,6 +118,17 @@ export function ModuleFormModal({
             />
           </div>
 
+          <div>
+            <label className="mos-label">Allowed Events (ACL, comma-separated, optional)</label>
+            <input
+              type="text"
+              placeholder="ORDER_CREATED, PAYMENT_* (blank = any non-core event)"
+              value={form.allowed_events_text || ''}
+              onChange={(e) => setForm({ ...form, allowed_events_text: e.target.value })}
+              className="mos-input mos-mono"
+            />
+          </div>
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '2px' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-1)', cursor: 'pointer' }}>
               <input
