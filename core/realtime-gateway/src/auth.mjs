@@ -2,7 +2,6 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
  * Verify an HS256 JWT without external dependencies.
- * shortcut: verifies sig/exp/iss on SSE connect without Redis revocation lookup, add Redis GET cams:revoked:<jti> if instant logout kick is needed.
  */
 export function verifyJwt(token, secret, expectedIssuer = 'modular-os-kernel') {
   if (!token || !secret || typeof token !== 'string') return null;
@@ -43,4 +42,18 @@ export function canReceiveEvent(user, eventData) {
     return role === 'super_admin' || String(eventData.target_user_id) === String(user.sub ?? user.user_id);
   }
   return false;
+}
+
+export function revokeClientsByJti(clients, jti) {
+  if (!jti) return 0;
+  let removed = 0;
+  for (const client of Array.from(clients)) {
+    if (client.user?.jti === jti) {
+      client.res.write('event: session_revoked\ndata: {"reason":"logged_out"}\n\n');
+      client.res.end();
+      clients.delete(client);
+      removed++;
+    }
+  }
+  return removed;
 }

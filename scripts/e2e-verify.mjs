@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+const BASE_URL = (process.env.BASE_URL || 'http://localhost').replace(/\/+$/, '');
+const ADMIN_EMAIL = process.env.CAMS_SUPERADMIN_EMAIL || 'admin@modular-os.internal';
+const ADMIN_PASSWORD = process.env.CAMS_SUPERADMIN_PASSWORD || '';
+
+if (!ADMIN_PASSWORD) {
+  console.error('[e2e] CAMS_SUPERADMIN_PASSWORD is required.');
+  process.exit(1);
+}
+
+function createSseReader(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  return {
+    async nextEvent(timeoutMs = 8000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const sep = buffer.indexOf('\n\n');
+        if (sep !== -1) {
+          const raw = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          if (raw.startsWith(':')) continue;
+          const eventLine = raw.split('\n').find((l) => l.startsWith('event: '));
+          const dataLine = raw.split('\n').find((l) => l.startsWith('data: '));
+          return {
+            event: eventLine ? eventLine.slice(7).trim() : 'message',
+            data: dataLine ? dataLine.slice(6) : '',
+          };
+        }
+
+        const remaining = Math.max(100, deadline - Date.now());
+        const chunk = await Promise.race([
+          reader.read(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('SSE read timeout')), remaining)),
+        ]);
+        if (chunk.done) return null;
+        buffer += decoder.decode(chunk.value, { stream: true });
+      }
+      throw new Error('SSE wait timed out');
+    },
+    cancel() {
+      return reader.cancel().catch(() => {});
+    },
+  };
+}
+
+async function run() {
+  console.log(`[e2e] Targeting ${BASE_URL}`);
+
+  // 1. Unauthenticated security gates
+  const unauthAdmin = await fetch(`${BASE_URL}/api/core/admin/modules`);
+  assert.equal(unauthAdmin.status, 401, 'Unauthenticated admin route must return 401');
+  const unauthSse = await fetch(`${BASE_URL}/api/core/events/stream`);
+  assert.equal(unauthSse.status, 401, 'Unauthenticated SSE route must return 401');
+
+  // 2. Login via CAMS
+  const loginRes = await fetch(`${BASE_URL}/api/core/extensions/cams/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
+  assert.equal(loginRes.status, 200, 'CAMS login must succeed');
+  const { token } = await loginRes.json();
+  assert.ok(token, 'JWT token must be issued');
+
+  // 3. Admin registry must list starter modules without leaking secrets
+  const modulesRes = await fetch(`${BASE_URL}/api/core/admin/modules`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(modulesRes.status, 200);
+  const { modules } = await modulesRes.json();
+  const emitter = modules.find((m) => m.module_id === 'starter-emitter');
+  assert.ok(emitter, 'starter-emitter must exist in registry');
+  assert.equal('secret_key' in emitter, false, 'secret_key must never be exposed');
+  assert.equal('secret_key_encrypted' in emitter, false, 'secret_key_encrypted must never be exposed');
+
+  // 4. Open live SSE stream
+  const abortController = new AbortController();
+  const sseRes = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`, {
+    signal: abortController.signal,
+  });
+  assert.equal(sseRes.status, 200, 'Authenticated SSE stream must open');
+  const sse = createSseReader(sseRes);
+
+  try {
+    const handshake = await sse.nextEvent(5000);
+    assert.equal(handshake?.event, 'endpoint_connected', 'SSE handshake expected');
+
+    // 5. Publish through starter-emitter BFF (HMAC + Nonce -> Laravel Gatekeeper -> Redis Pub/Sub)
+    const marker = `e2e-${randomUUID()}`;
+    const emitRes = await fetch(`${BASE_URL}/api/modules/starter-emitter/emit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sender: 'ci-e2e', message: marker }),
+    });
+    assert.equal(emitRes.status, 201, 'starter-emitter BFF emit must return 201');
+
+    // 6. Verify SSE stream receives the exact event in real time
+    let matched = false;
+    for (let i = 0; i < 5; i++) {
+      const ev = await sse.nextEvent(8000);
+      if (ev?.event === 'MODULAR_OS_EVENT' && ev.data.includes('STARTER_MESSAGE_SENT') && ev.data.includes(marker)) {
+        matched = true;
+        break;
+      }
+    }
+    assert.equal(matched, true, 'SSE stream must receive STARTER_MESSAGE_SENT with unique marker');
+
+    // 7. Logout must revoke JWT immediately, kick open SSE stream, and block reuse
+    const logoutRes = await fetch(`${BASE_URL}/api/core/extensions/cams/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    });
+    assert.equal(logoutRes.status, 200, 'CAMS logout must succeed');
+
+    let revoked = false;
+    for (let i = 0; i < 5; i++) {
+      const ev = await sse.nextEvent(5000);
+      if (!ev) break;
+      if (ev.event === 'session_revoked') {
+        revoked = true;
+        break;
+      }
+    }
+    assert.equal(revoked, true, 'Open SSE stream must receive session_revoked immediately on logout');
+
+    const postLogoutSse = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`);
+    assert.equal(postLogoutSse.status, 401, 'Revoked JWT must be rejected on new SSE connect');
+
+    const postLogoutAdmin = await fetch(`${BASE_URL}/api/core/admin/modules`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+    });
+    assert.equal(postLogoutAdmin.status, 401, 'Revoked JWT must be rejected on admin API');
+
+    console.log('[e2e] PASS: Anti-Mesh BFF -> Gatekeeper -> Redis -> SSE -> Live JWT Revocation verified.');
+  } finally {
+    await sse.cancel();
+    abortController.abort();
+  }
+}
+
+run().catch((err) => {
+  console.error('[e2e] FAIL:', err);
+  process.exit(1);
+});

@@ -7,6 +7,7 @@ use Firebase\JWT\ExpiredException;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use RuntimeException;
 use UnexpectedValueException;
@@ -17,6 +18,7 @@ use UnexpectedValueException;
 class JwtTokenService
 {
     public const REVOKED_PREFIX = 'cams:revoked:';
+    public const REVOCATION_CHANNEL = 'modular_os_auth_revocations';
 
     public function getSecret(): string
     {
@@ -106,6 +108,16 @@ class JwtTokenService
         $remaining = isset($decoded->exp) ? ((int) $decoded->exp - now()->timestamp) : 0;
         if ($remaining > 0) {
             Cache::put(self::REVOKED_PREFIX . $decoded->jti, true, $remaining);
+
+            try {
+                Redis::setex(self::REVOKED_PREFIX . $decoded->jti, $remaining, '1');
+                Redis::publish(
+                    self::REVOCATION_CHANNEL,
+                    json_encode(['jti' => $decoded->jti, 'exp' => (int) ($decoded->exp ?? 0)])
+                );
+            } catch (\Throwable) {
+                // Keep logout functional in test environments without Redis.
+            }
         }
     }
 

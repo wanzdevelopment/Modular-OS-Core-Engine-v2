@@ -1,13 +1,15 @@
 import http from 'node:http';
 import net from 'node:net';
-import { encodeRespCommand, parseRespFrame } from './resp.mjs';
-import { canReceiveEvent, verifyJwt } from './auth.mjs';
+import { encodeRespCommand, parseRespFrame, redisExists } from './resp.mjs';
+import { canReceiveEvent, revokeClientsByJti, verifyJwt } from './auth.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
 const REDIS_HOST = process.env.REDIS_HOST || 'redis-broker';
 const REDIS_PORT = Number.parseInt(process.env.REDIS_PORT || '6379', 10);
 const REDIS_PASSWORD = process.env.REDIS_PASSWORD || '';
 const REDIS_CHANNEL = process.env.REDIS_CHANNEL || 'modular_os_events';
+const REVOCATION_CHANNEL = process.env.REDIS_REVOCATION_CHANNEL || 'modular_os_auth_revocations';
+const REVOKED_PREFIX = 'cams:revoked:';
 const JWT_SECRET = process.env.JWT_SECRET || '';
 const JWT_ISSUER = process.env.JWT_ISSUER || 'modular-os-kernel';
 
@@ -38,6 +40,17 @@ function broadcast(rawMessage) {
   }
 }
 
+function handleRevocation(rawMessage) {
+  try {
+    const data = JSON.parse(rawMessage);
+    if (data?.jti) {
+      revokeClientsByJti(clients, data.jti);
+    }
+  } catch {
+    // Ignore malformed revocation payloads
+  }
+}
+
 function scheduleReconnect() {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
@@ -58,8 +71,8 @@ function connectRedis() {
     if (REDIS_PASSWORD) {
       socket.write(encodeRespCommand(['AUTH', REDIS_PASSWORD]));
     }
-    socket.write(encodeRespCommand(['SUBSCRIBE', REDIS_CHANNEL]));
-    console.log(`[realtime-gateway] Subscribed to Redis channel "${REDIS_CHANNEL}" at ${REDIS_HOST}:${REDIS_PORT}`);
+    socket.write(encodeRespCommand(['SUBSCRIBE', REDIS_CHANNEL, REVOCATION_CHANNEL]));
+    console.log(`[realtime-gateway] Subscribed to "${REDIS_CHANNEL}", "${REVOCATION_CHANNEL}" at ${REDIS_HOST}:${REDIS_PORT}`);
   });
 
   socket.on('data', (chunk) => {
@@ -82,7 +95,11 @@ function connectRedis() {
       }
 
       if (Array.isArray(parsed.value) && parsed.value[0] === 'message' && typeof parsed.value[2] === 'string') {
-        broadcast(parsed.value[2]);
+        if (parsed.value[1] === REVOCATION_CHANNEL) {
+          handleRevocation(parsed.value[2]);
+        } else if (parsed.value[1] === REDIS_CHANNEL) {
+          broadcast(parsed.value[2]);
+        }
       }
     }
   });
@@ -105,7 +122,7 @@ function extractToken(req, urlObj) {
   return urlObj.searchParams.get('token') || '';
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', 'http://localhost');
 
   if (req.method === 'GET' && urlObj.pathname === '/health') {
@@ -121,6 +138,27 @@ const server = http.createServer((req, res) => {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error_code: 'INVALID_OR_MISSING_TOKEN' }));
       return;
+    }
+
+    if (user.jti) {
+      try {
+        const revoked = await redisExists({
+          host: REDIS_HOST,
+          port: REDIS_PORT,
+          password: REDIS_PASSWORD,
+          key: `${REVOKED_PREFIX}${user.jti}`,
+        });
+        if (revoked) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: false, error_code: 'TOKEN_REVOKED' }));
+          return;
+        }
+      } catch (err) {
+        console.error('[realtime-gateway] Revocation check failed:', err.message);
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false, error_code: 'AUTH_CHECK_UNAVAILABLE' }));
+        return;
+      }
     }
 
     res.writeHead(200, {

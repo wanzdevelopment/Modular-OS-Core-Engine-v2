@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import net from 'node:net';
 import { createHmac } from 'node:crypto';
-import { encodeRespCommand, parseRespFrame } from '../src/resp.mjs';
-import { canReceiveEvent, verifyJwt } from '../src/auth.mjs';
+import { encodeRespCommand, parseRespFrame, redisExists } from '../src/resp.mjs';
+import { canReceiveEvent, revokeClientsByJti, verifyJwt } from '../src/auth.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
 
@@ -28,6 +29,33 @@ test('encodeRespCommand and parseRespFrame handle UTF-8 Pub/Sub frames and parti
   assert.equal(parsed.nextOffset, full.length);
 });
 
+test('redisExists parses AUTH + EXISTS replies accurately', async () => {
+  const server = net.createServer((socket) => {
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (true) {
+        const frame = parseRespFrame(buf, 0);
+        if (!frame) break;
+        buf = buf.subarray(frame.nextOffset);
+        const cmd = frame.value[0];
+        if (cmd === 'AUTH') socket.write('+OK\r\n');
+        else if (cmd === 'EXISTS') socket.write(frame.value[1] === 'cams:revoked:yes' ? ':1\r\n' : ':0\r\n');
+        else if (cmd === 'QUIT') socket.end('+OK\r\n');
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    assert.equal(await redisExists({ host: '127.0.0.1', port, password: 'pw', key: 'cams:revoked:yes' }), true);
+    assert.equal(await redisExists({ host: '127.0.0.1', port, password: 'pw', key: 'cams:revoked:no' }), false);
+  } finally {
+    server.close();
+  }
+});
+
 test('verifyJwt validates signature, expiry, and issuer', () => {
   const future = Math.floor(Date.now() / 1000) + 600;
   const good = makeToken({ sub: '7', iss: 'modular-os-kernel', global_role: 'user', exp: future });
@@ -49,4 +77,30 @@ test('canReceiveEvent enforces public, admin, and user scopes', () => {
   assert.equal(canReceiveEvent(regular, { scope: 'user', target_user_id: 10 }), true);
   assert.equal(canReceiveEvent(regular, { scope: 'user', target_user_id: 99 }), false);
   assert.equal(canReceiveEvent(superAdmin, { scope: 'user', target_user_id: 99 }), true);
+});
+
+test('revokeClientsByJti disconnects only matching jti clients', () => {
+  const makeClient = (jti) => {
+    const client = {
+      user: { jti },
+      events: [],
+      ended: false,
+      res: {
+        write(chunk) { client.events.push(chunk); },
+        end() { client.ended = true; },
+      },
+    };
+    return client;
+  };
+
+  const c1 = makeClient('jti-target');
+  const c2 = makeClient('jti-other');
+  const clients = new Set([c1, c2]);
+
+  const removed = revokeClientsByJti(clients, 'jti-target');
+  assert.equal(removed, 1);
+  assert.equal(clients.size, 1);
+  assert.equal(c1.ended, true);
+  assert.ok(c1.events[0].includes('session_revoked'));
+  assert.equal(c2.ended, false);
 });

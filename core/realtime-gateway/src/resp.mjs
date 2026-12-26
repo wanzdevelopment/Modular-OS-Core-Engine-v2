@@ -1,5 +1,7 @@
+import net from 'node:net';
+
 /**
- * Minimal incremental RESP2 encoder/decoder for Redis Pub/Sub (zero dependencies).
+ * Minimal incremental RESP2 encoder/decoder for Redis Pub/Sub & revocation checks (zero dependencies).
  */
 
 export function encodeRespCommand(args) {
@@ -57,4 +59,60 @@ export function parseRespFrame(buffer, offset = 0) {
   }
 
   throw new Error(`Unsupported RESP prefix: ${prefix}`);
+}
+
+/**
+ * Run EXISTS <key> against Redis using a short-lived raw RESP2 socket.
+ */
+export function redisExists({ host, port, password = '', key, timeoutMs = 2000 }) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let buffer = Buffer.alloc(0);
+    let pendingAuth = Boolean(password);
+    const socket = net.createConnection({ host, port });
+
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      fn(value);
+    };
+
+    const timer = setTimeout(() => finish(reject, new Error('Redis EXISTS timed out')), timeoutMs);
+
+    socket.on('connect', () => {
+      if (password) socket.write(encodeRespCommand(['AUTH', password]));
+      socket.write(encodeRespCommand(['EXISTS', key]));
+      socket.write(encodeRespCommand(['QUIT']));
+    });
+
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (!settled) {
+        let parsed;
+        try {
+          parsed = parseRespFrame(buffer, 0);
+        } catch (err) {
+          finish(reject, err);
+          return;
+        }
+        if (!parsed) break;
+        buffer = buffer.subarray(parsed.nextOffset);
+
+        if (parsed.value instanceof Error) {
+          finish(reject, parsed.value);
+          return;
+        }
+        if (pendingAuth) {
+          pendingAuth = false;
+          continue;
+        }
+        finish(resolve, typeof parsed.value === 'number' && parsed.value >= 1);
+      }
+    });
+
+    socket.on('error', (err) => finish(reject, err));
+    socket.on('close', () => finish(reject, new Error('Redis connection closed before EXISTS reply')));
+  });
 }

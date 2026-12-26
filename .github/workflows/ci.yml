@@ -84,6 +84,13 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/core/admin/modules)" = "401"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/core/events/stream)" = "401"
 
+      - name: End-to-End Anti-Mesh & Live SSE Revocation Test
+        env:
+          BASE_URL: http://localhost
+          CAMS_SUPERADMIN_EMAIL: admin@modular-os.internal
+          CAMS_SUPERADMIN_PASSWORD: ci_admin_password_strong_2026
+        run: node scripts/e2e-verify.mjs
+
       - name: Diagnostics on Failure
         if: failure()
         run: docker compose logs --tail=100
