@@ -1,147 +1,83 @@
 import React from 'react';
 import { Routes, Route, useParams, Navigate, Link } from 'react-router-dom';
+import { ArrowLeft, Loader2, Sliders } from 'lucide-react';
 import { PortalHome } from '../pages/PortalHome';
 import { AdminDashboard } from '../pages/AdminDashboard';
 import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { DelegatedModuleLayout } from '../layouts/DelegatedModuleLayout';
 import { useBootstrap } from '../core/BootstrapContext';
-import { Loader2, ArrowLeft } from 'lucide-react';
+import { TYPE_BADGE_CLASS } from '../components/admin/adminStyles';
 
-/**
- * ModuleRouteWrapper: Trích xuất module_id từ URL và render UniversalModuleLoader
- */
 function ModuleRouteWrapper({ modules }) {
   const { moduleId } = useParams();
   const moduleConfig = modules.find((m) => m.module_id === moduleId);
 
   if (!moduleConfig) {
     return (
-      <div style={{ textAlign: 'center', padding: '5rem 2rem' }}>
-        <h2 style={{ color: '#f87171', fontSize: '1.5rem', marginBottom: '0.5rem' }}>
-          Module không tồn tại hoặc đã bị tắt kích hoạt
-        </h2>
-        <p style={{ color: '#94a3b8', marginBottom: '1.5rem' }}>
-          Không tìm thấy module [<code>{moduleId}</code>] trong danh bạ Core Registry.
-        </p>
-        <Link
-          to="/admin/hub"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            padding: '0.65rem 1.25rem',
-            background: '#4f46e5',
-            color: '#ffffff',
-            borderRadius: '8px',
-            textDecoration: 'none',
-            fontWeight: '600',
-            fontSize: '0.875rem'
-          }}
-        >
-          <ArrowLeft size={16} /> Quay lại Cổng Tổng (/admin/hub)
-        </Link>
+      <div className="mos-container" style={{ textAlign: 'center', paddingTop: '6rem' }}>
+        <div className="mos-card" style={{ maxWidth: '500px', margin: '0 auto', padding: '2.5rem' }}>
+          <h2 style={{ color: '#fca5a5', fontSize: '1.35rem', margin: '0 0 0.6rem' }}>
+            Module không tồn tại hoặc đang tắt
+          </h2>
+          <p style={{ color: 'var(--text-muted)', margin: '0 0 1.5rem', fontSize: '0.9rem' }}>
+            Không tìm thấy module <code>{moduleId}</code> trong Core Registry.
+          </p>
+          <Link to="/admin/hub" className="mos-btn mos-btn-primary">
+            <ArrowLeft size={15} /> Quay lại Portal Hub
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
-    <div style={{ position: 'relative', minHeight: '100vh', background: '#030712' }}>
-      {/* Top Module Navigation Bar */}
-      <div style={{
-        background: 'rgba(15, 23, 42, 0.95)',
-        borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-        padding: '0.6rem 1.5rem',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '0.75rem',
-        backdropFilter: 'blur(12px)',
-        position: 'sticky',
-        top: 0,
-        zIndex: 40
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <Link
-            to="/admin/hub"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              color: '#94a3b8',
-              textDecoration: 'none',
-              fontSize: '0.8rem',
-              fontWeight: '600'
-            }}
-          >
-            <ArrowLeft size={14} /> Cổng Tổng
-          </Link>
-          <span style={{ color: '#475569' }}>/</span>
-          <span style={{ fontSize: '0.85rem', color: '#f8fafc', fontWeight: '700' }}>
-            {moduleConfig.name}
-          </span>
-          <code style={{ fontSize: '0.725rem', color: '#818cf8', background: 'rgba(99, 102, 241, 0.1)', padding: '0.15rem 0.4rem', borderRadius: '4px' }}>
-            {moduleConfig.module_id}
-          </code>
-        </div>
+    <div className="mos-shell">
+      <div className="mos-header">
+        <div className="mos-header-inner" style={{ paddingTop: '0.6rem', paddingBottom: '0.6rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <Link to="/admin/hub" className="mos-btn mos-btn-ghost mos-btn-sm">
+              <ArrowLeft size={14} /> Portal Hub
+            </Link>
+            <span style={{ color: 'var(--text-dim)' }}>/</span>
+            <span style={{ fontSize: '0.9rem', color: '#f8fafc', fontWeight: 700 }}>{moduleConfig.name}</span>
+            <code style={{ fontSize: '0.72rem', color: '#a5b4fc', background: 'var(--accent-soft)', padding: '0.15rem 0.45rem', borderRadius: '6px' }}>
+              {moduleConfig.module_id}
+            </code>
+            <span className={`mos-badge ${TYPE_BADGE_CLASS[moduleConfig.frontend_type] || 'mos-badge-iframe'}`}>
+              {moduleConfig.frontend_type}
+            </span>
+          </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Link
-            to="/admin/registry"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.35rem 0.75rem',
-              background: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-              borderRadius: '6px',
-              color: '#cbd5e1',
-              fontSize: '0.78rem',
-              fontWeight: '600',
-              textDecoration: 'none'
-            }}
-          >
-            Quản Trị Lõi
+          <Link to="/admin/registry" className="mos-btn mos-btn-secondary mos-btn-sm">
+            <Sliders size={13} /> Quản Trị Lõi
           </Link>
         </div>
       </div>
 
-      <div style={{ padding: '1rem 1.5rem' }}>
+      <div className="mos-main" style={{ padding: '1rem 1.25rem' }}>
         <UniversalModuleLoader moduleConfig={moduleConfig} />
       </div>
     </div>
   );
 }
 
-/**
- * AppRouter: Phân định ranh giới tuyệt đối giữa End-User View và Admin View
- */
 export function AppRouter() {
   const { modules, defaultHomeModule, isLoading, refresh: fetchModules } = useBootstrap();
 
   if (isLoading) {
     return (
-      <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '100vh',
-        background: '#030712'
-      }}>
-        <Loader2 size={40} className="animate-spin" style={{ color: '#6366f1', marginBottom: '1rem' }} />
-        <p style={{ color: '#94a3b8', fontSize: '0.9rem' }}>Đang khởi tạo Modular-OS Microkernel Shell...</p>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
+        <Loader2 size={38} className="animate-spin" style={{ color: 'var(--accent)', marginBottom: '0.9rem' }} />
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
+          Đang khởi tạo Modular-OS v2 Shell...
+        </p>
       </div>
     );
   }
 
   return (
     <Routes>
-      {/* 1. END-USER VIEW: ROUTE GỐC (/) */}
-      {/* Khi module được ủy quyền làm Trang chủ, nó được render hoàn toàn độc lập qua DelegatedModuleLayout */}
-      {/* Nếu chưa có module nào được set làm Default Home, tự động chuyển hướng đến Cổng Tổng /admin/hub */}
       <Route
         path="/"
         element={
@@ -153,12 +89,8 @@ export function AppRouter() {
         }
       />
 
-      {/* 2. ADMIN VIEW: CÁC ROUTE BẮT ĐẦU BẰNG /admin ĐƯỢC BỌC NGHIÊM NGẶT BỞI AdminLayout */}
       <Route path="/admin" element={<AdminLayout />}>
-        {/* /admin mặc định điều hướng vào Bảng Quản Trị Lõi (/admin/registry) */}
         <Route index element={<Navigate to="/admin/registry" replace />} />
-
-        {/* /admin/hub: Cổng Tổng (Hub) danh sách modules */}
         <Route
           path="hub"
           element={
@@ -169,25 +101,12 @@ export function AppRouter() {
             />
           }
         />
-
-        {/* /admin/registry: Quản trị đăng ký Module, Tiện ích Lõi Extensions, Cấu hình Home & Giám sát */}
-        <Route
-          path="registry"
-          element={<AdminDashboard onRefresh={fetchModules} />}
-        />
+        <Route path="registry" element={<AdminDashboard onRefresh={fetchModules} />} />
       </Route>
 
-      {/* 3. TƯƠNG THÍCH ĐƯỜNG DẪN CŨ (BACKWARD COMPATIBILITY REDIRECTS) */}
       <Route path="/portal" element={<Navigate to="/admin/hub" replace />} />
       <Route path="/core-admin" element={<Navigate to="/admin/registry" replace />} />
-
-      {/* 4. SATELLITE MODULE STANDALONE VIEW (/m/:moduleId) */}
-      <Route
-        path="/m/:moduleId"
-        element={<ModuleRouteWrapper modules={modules} />}
-      />
-
-      {/* 5. WILDCARD FALLBACK */}
+      <Route path="/m/:moduleId" element={<ModuleRouteWrapper modules={modules} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

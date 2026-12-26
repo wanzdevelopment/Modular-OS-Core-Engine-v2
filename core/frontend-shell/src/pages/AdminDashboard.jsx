@@ -190,39 +190,18 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
   if (!isSuperAdmin) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '75vh', padding: '2rem' }}>
-        <div style={{
-          maxWidth: '520px',
-          background: 'rgba(23, 23, 37, 0.95)',
-          border: '1px solid rgba(239, 68, 68, 0.35)',
-          borderRadius: '20px',
-          padding: '2.5rem',
-          textAlign: 'center',
-        }}>
-          <div style={{ display: 'inline-flex', padding: '16px', borderRadius: '50%', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', marginBottom: '1rem' }}>
-            <ShieldAlert size={48} />
+      <div className="mos-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '72vh' }}>
+        <div className="mos-card" style={{ maxWidth: '500px', padding: '2.5rem', textAlign: 'center', borderColor: 'rgba(239, 68, 68, 0.35)' }}>
+          <div className="mos-stat-icon" style={{ margin: '0 auto 1rem', width: '56px', height: '56px', borderRadius: '50%', background: 'var(--danger-soft)', color: '#f87171' }}>
+            <ShieldAlert size={30} />
           </div>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: '800', color: '#fca5a5', marginBottom: '0.75rem' }}>
-            Truy Cập Bị Từ Chối (403 Forbidden)
+          <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#fca5a5', margin: '0 0 0.65rem' }}>
+            Yêu cầu quyền Super Admin
           </h2>
-          <p style={{ color: '#94a3b8', fontSize: '0.95rem', lineHeight: '1.6', marginBottom: '1.5rem' }}>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: 1.6, margin: '0 0 1.5rem' }}>
             Khu vực Quản trị Hạt nhân yêu cầu quyền <strong>super_admin</strong>. Hiện tại: {user ? `${user.email} (${user.globalRole})` : 'Chưa đăng nhập'}.
           </p>
-          <button
-            onClick={() => CoreAuth.requireLogin()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              padding: '0.75rem 1.75rem',
-              background: '#4f46e5',
-              color: '#fff',
-              border: 'none',
-              borderRadius: '8px',
-              fontWeight: '700',
-              cursor: 'pointer',
-            }}
-          >
+          <button onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-lg">
             <ShieldCheck size={18} /> Đăng nhập Super Admin
           </button>
         </div>
@@ -230,96 +209,91 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     );
   }
 
+  const activeModules = modules.filter((m) => m.is_active).length;
+  const activeExtensions = extensions.filter((e) => e.is_active).length;
+  const infraHealthy = healthStatus?.database === 'connected' && healthStatus?.redis === 'connected';
+
   const tabs = [
-    { id: 'modules', label: `Quản Lý Modules (${modules.length})`, Icon: Layers },
-    { id: 'extensions', label: `Tiện Ích Lõi (${extensions.length})`, Icon: Puzzle },
-    { id: 'health', label: `Health & Event Bus (${eventLogs.length})`, Icon: Activity },
+    { id: 'modules', label: `Modules (${modules.length})`, Icon: Layers },
+    { id: 'extensions', label: `Extensions (${extensions.length})`, Icon: Puzzle },
+    { id: 'health', label: `Health & Logs (${eventLogs.length})`, Icon: Activity },
   ];
 
   return (
-    <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '2.5rem 1.5rem' }}>
+    <div className="mos-container">
       {feedback && (
-        <div style={{
-          position: 'fixed',
-          top: '80px',
-          right: '24px',
-          zIndex: 9999,
-          background: feedback.type === 'success' ? '#065f46' : '#991b1b',
-          color: '#fff',
-          padding: '0.75rem 1.25rem',
-          borderRadius: '10px',
-          boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-          fontSize: '0.875rem',
-          fontWeight: '600',
-        }}>
-          {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <XCircle size={18} />}
+        <div className={`mos-toast ${feedback.type === 'success' ? 'is-success' : 'is-error'}`} role="status">
+          {feedback.type === 'success' ? <CheckCircle2 size={17} /> : <XCircle size={17} />}
           {feedback.message}
         </div>
       )}
 
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: '2rem',
-        borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-        paddingBottom: '1.5rem',
-        flexWrap: 'wrap',
-        gap: '1rem',
-      }}>
+      <div className="mos-toolbar" style={{ borderBottom: '1px solid var(--border)', paddingBottom: '1.35rem', marginBottom: '1.5rem' }}>
         <div>
-          <h1 style={{ fontSize: '2rem', fontWeight: '800', color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '0.75rem', margin: 0 }}>
-            <Sliders size={28} style={{ color: '#6366f1' }} /> Bảng Quản Trị Hạt Nhân
+          <h1 style={{ fontSize: '1.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '0.65rem', margin: 0, letterSpacing: '-0.025em' }}>
+            <Sliders size={26} style={{ color: '#818cf8' }} /> Core Control Plane
           </h1>
-          <p style={{ color: '#94a3b8', fontSize: '0.9rem', margin: '0.35rem 0 0' }}>
-            Quản trị động Modules, Extensions, cấu hình Trang chủ và giám sát Event Bus.
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: '0.35rem 0 0' }}>
+            Quản trị động Modules, Extensions, khóa HMAC và giám sát luồng sự kiện Redis.
           </p>
         </div>
 
-        <button
-          onClick={fetchAllData}
-          disabled={isRefreshing}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            padding: '0.55rem 1rem',
-            background: 'rgba(30, 41, 59, 0.8)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            borderRadius: '8px',
-            color: '#cbd5e1',
-            fontSize: '0.85rem',
-            fontWeight: '600',
-            cursor: 'pointer',
-          }}
-        >
+        <button onClick={fetchAllData} disabled={isRefreshing} className="mos-btn mos-btn-secondary">
           <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} /> Đồng bộ Lõi
         </button>
       </div>
 
-      <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
+      <div className="mos-stat-grid">
+        <div className="mos-stat-card">
+          <div className="mos-stat-icon" style={{ background: 'var(--accent-soft)', color: '#a5b4fc' }}>
+            <Layers size={20} />
+          </div>
+          <div>
+            <div className="mos-stat-label">Modules (Bật / Tổng)</div>
+            <div className="mos-stat-value">{activeModules} / {modules.length}</div>
+          </div>
+        </div>
+        <div className="mos-stat-card">
+          <div className="mos-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#d8b4fe' }}>
+            <Puzzle size={20} />
+          </div>
+          <div>
+            <div className="mos-stat-label">Extensions (Bật / Tổng)</div>
+            <div className="mos-stat-value">{activeExtensions} / {extensions.length}</div>
+          </div>
+        </div>
+        <div className="mos-stat-card">
+          <div className="mos-stat-icon" style={{ background: infraHealthy ? 'var(--success-soft)' : 'var(--warning-soft)', color: infraHealthy ? '#6ee7b7' : '#fcd34d' }}>
+            <CheckCircle2 size={20} />
+          </div>
+          <div>
+            <div className="mos-stat-label">Hạ tầng DB / Redis</div>
+            <div className="mos-stat-value" style={{ fontSize: '1.05rem', color: infraHealthy ? '#6ee7b7' : '#fcd34d' }}>
+              {infraHealthy ? 'Healthy' : 'Checking'}
+            </div>
+          </div>
+        </div>
+        <div className="mos-stat-card">
+          <div className="mos-stat-icon" style={{ background: 'var(--info-soft)', color: '#7dd3fc' }}>
+            <Activity size={20} />
+          </div>
+          <div>
+            <div className="mos-stat-label">Event Bus Logs</div>
+            <div className="mos-stat-value">{eventLogs.length}</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mos-tabs" role="tablist">
         {tabs.map(({ id, label, Icon }) => (
           <button
             key={id}
+            role="tab"
+            aria-selected={activeTab === id}
             onClick={() => setActiveTab(id)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              padding: '0.75rem 1.25rem',
-              borderRadius: '10px',
-              border: 'none',
-              fontSize: '0.9rem',
-              fontWeight: '700',
-              cursor: 'pointer',
-              background: activeTab === id ? '#4f46e5' : 'rgba(17, 24, 39, 0.6)',
-              color: activeTab === id ? '#ffffff' : '#94a3b8',
-            }}
+            className={`mos-tab ${activeTab === id ? 'is-active' : ''}`}
           >
-            <Icon size={18} /> {label}
+            <Icon size={16} /> {label}
           </button>
         ))}
       </div>

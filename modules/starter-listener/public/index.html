@@ -4,28 +4,71 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Starter Listener | Modular-OS v2</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
     <style>
-      body { margin: 0; background: #030712; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
-      .wrap { max-width: 680px; margin: 2rem auto; padding: 1.5rem; }
-      .card { background: #0f172a; border: 1px solid rgba(16,185,129,0.35); border-radius: 16px; padding: 1.75rem; }
-      .badge { font-size: 0.75rem; font-weight: 700; color: #34d399; text-transform: uppercase; }
-      .feed { margin-top: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
-      .item { background: #1e293b; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 0.85rem 1rem; }
-      .meta { display: flex; justify-content: space-between; font-size: 0.75rem; color: #94a3b8; margin-bottom: 0.35rem; }
-      .msg { font-size: 0.9rem; color: #e2e8f0; white-space: pre-wrap; word-break: break-word; }
-      .empty { color: #64748b; font-size: 0.85rem; text-align: center; padding: 1.5rem 0; }
+      *, *::before, *::after { box-sizing: border-box; }
+      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 20% 0%, rgba(16, 185, 129, 0.16), transparent 55%), #050816;
+        color: #f8fafc;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      code { font-family: 'JetBrains Mono', monospace; }
+      .wrap { max-width: 720px; margin: 1.5rem auto; padding: 1rem; }
+      .card {
+        background: rgba(15, 23, 42, 0.8);
+        border: 1px solid rgba(16, 185, 129, 0.34);
+        border-radius: 20px;
+        padding: 1.9rem;
+        backdrop-filter: blur(14px);
+        box-shadow: 0 24px 55px -20px rgba(2, 6, 23, 0.9);
+      }
+      .top { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+      .badge {
+        display: inline-flex; align-items: center; gap: 0.4rem;
+        font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+        color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.32);
+        border-radius: 999px; padding: 0.25rem 0.7rem;
+      }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; animation: pulse 2s infinite; }
+      .count {
+        font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; font-weight: 700;
+        color: #cbd5e1; background: rgba(30,41,59,0.75); border: 1px solid rgba(148,163,184,0.18);
+        border-radius: 999px; padding: 0.24rem 0.65rem;
+      }
+      .feed { margin-top: 1.2rem; display: flex; flex-direction: column; gap: 0.75rem; max-height: 440px; overflow-y: auto; }
+      .item {
+        background: rgba(2, 6, 23, 0.58);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        border-radius: 12px;
+        padding: 0.9rem 1rem;
+      }
+      .meta { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; color: #94a3b8; margin-bottom: 0.35rem; }
+      .msg { font-size: 0.9rem; color: #e2e8f0; white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+      .empty {
+        color: #64748b; font-size: 0.86rem; text-align: center; padding: 2.25rem 1rem;
+        border: 1px dashed rgba(148, 163, 184, 0.2); border-radius: 12px;
+      }
     </style>
   </head>
   <body>
     <div class="wrap">
       <div class="card">
-        <span class="badge">Anti-Mesh Demo • Sandboxed Listener</span>
-        <h1 style="margin: 0.4rem 0 0.5rem; font-size: 1.5rem;">Starter Listener</h1>
-        <p style="margin: 0; color: #94a3b8; font-size: 0.9rem;">
-          Nhận sự kiện <code>STARTER_MESSAGE_SENT</code> từ Host Shell qua <code>postMessage</code> (chỉ tin <code>window.parent</code>, render thuần bằng <code>textContent</code>).
+        <div class="top">
+          <span class="badge"><span class="dot"></span> Anti-Mesh Demo • Sandboxed Listener</span>
+          <span id="count" class="count">0 sự kiện</span>
+        </div>
+        <h1 style="margin: 0.8rem 0 0.4rem; font-size: 1.65rem; font-weight: 800; letter-spacing: -0.025em;">Starter Listener</h1>
+        <p style="margin: 0; color: #94a3b8; font-size: 0.9rem; line-height: 1.55;">
+          Nhận <code>STARTER_MESSAGE_SENT</code> qua <code>postMessage</code> (chỉ tin <code>window.parent</code>, render an toàn bằng <code>textContent</code>).
         </p>
         <div id="feed" class="feed">
-          <div id="empty" class="empty">Đang lắng nghe sự kiện từ Redis Event Bus...</div>
+          <div id="empty" class="empty">Đang lắng nghe sự kiện thời gian thực từ Redis Event Bus...</div>
         </div>
       </div>
     </div>

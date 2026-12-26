@@ -1,9 +1,13 @@
 const seenIds = new Set();
 const feedEl = document.getElementById('feed');
 const emptyEl = document.getElementById('empty');
+const countEl = document.getElementById('count');
+let totalReceived = 0;
 
 function appendEvent(eventName, payload) {
   if (emptyEl) emptyEl.style.display = 'none';
+  totalReceived += 1;
+  if (countEl) countEl.textContent = `${totalReceived} sự kiện`;
 
   const item = document.createElement('div');
   item.className = 'item';
@@ -12,7 +16,7 @@ function appendEvent(eventName, payload) {
   meta.className = 'meta';
 
   const source = document.createElement('strong');
-  source.style.color = '#34d399';
+  source.style.color = '#6ee7b7';
   source.textContent = `${eventName} • ${payload?.sender || 'unknown'}`;
 
   const time = document.createElement('span');
