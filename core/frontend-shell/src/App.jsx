@@ -14,7 +14,7 @@ export function App() {
   return (
     <BrowserRouter>
       <BootstrapProvider>
-        <div style={{ minHeight: '100vh', background: '#030712', color: '#f8fafc' }}>
+        <div className="mos-root">
           <AppRouter />
           <ExtensionSlot slot="global-overlay" />
         </div>

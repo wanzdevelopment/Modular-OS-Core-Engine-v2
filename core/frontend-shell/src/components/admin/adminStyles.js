@@ -1,5 +1,5 @@
-export const TYPE_BADGE_CLASS = {
-  federation: 'mos-badge-federation',
-  iframe: 'mos-badge-iframe',
-  'web-component': 'mos-badge-web-component',
+export const TYPE_TAG_CLASS = {
+  iframe: 'mos-tag-iframe',
+  federation: 'mos-tag-federation',
+  'web-component': 'mos-tag-web-component',
 };

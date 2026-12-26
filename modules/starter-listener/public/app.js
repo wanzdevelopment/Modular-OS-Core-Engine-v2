@@ -2,40 +2,53 @@ const seenIds = new Set();
 const feedEl = document.getElementById('feed');
 const emptyEl = document.getElementById('empty');
 const countEl = document.getElementById('count');
+const clearBtn = document.getElementById('clear');
 let totalReceived = 0;
 
 function appendEvent(eventName, payload) {
   if (emptyEl) emptyEl.style.display = 'none';
   totalReceived += 1;
-  if (countEl) countEl.textContent = `${totalReceived} sự kiện`;
+  if (countEl) countEl.textContent = String(totalReceived);
 
-  const item = document.createElement('div');
-  item.className = 'item';
+  const row = document.createElement('div');
+  row.className = 'row';
 
-  const meta = document.createElement('div');
-  meta.className = 'meta';
+  const head = document.createElement('div');
+  head.className = 'row-head';
 
-  const source = document.createElement('strong');
-  source.style.color = '#6ee7b7';
-  source.textContent = `${eventName} • ${payload?.sender || 'unknown'}`;
+  const meta = document.createElement('span');
+  const nameEl = document.createElement('span');
+  nameEl.className = 'event-name';
+  nameEl.textContent = eventName;
+  meta.appendChild(nameEl);
+  meta.appendChild(document.createTextNode(`  src=${payload?.sender || 'unknown'}`));
 
   const time = document.createElement('span');
   time.textContent = new Date().toLocaleTimeString();
 
-  meta.appendChild(source);
-  meta.appendChild(time);
+  head.appendChild(meta);
+  head.appendChild(time);
 
   const msg = document.createElement('div');
   msg.className = 'msg';
   msg.textContent = typeof payload?.message === 'string' ? payload.message : JSON.stringify(payload ?? {});
 
-  item.appendChild(meta);
-  item.appendChild(msg);
-  feedEl.prepend(item);
+  row.appendChild(head);
+  row.appendChild(msg);
+  feedEl.prepend(row);
 
-  while (feedEl.children.length > 30) {
+  while (feedEl.children.length > 50) {
     feedEl.removeChild(feedEl.lastChild);
   }
+}
+
+if (clearBtn) {
+  clearBtn.addEventListener('click', () => {
+    totalReceived = 0;
+    if (countEl) countEl.textContent = '0';
+    Array.from(feedEl.querySelectorAll('.row')).forEach((el) => el.remove());
+    if (emptyEl) emptyEl.style.display = 'block';
+  });
 }
 
 window.addEventListener('message', (event) => {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { ErrorBoundary } from './ErrorBoundary';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
-import { Lock, Loader2, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { ErrorBoundary } from './ErrorBoundary';
 import { isSafeModuleUrl } from '../core/moduleUrl';
 
 const ALLOWED_EXTERNAL_ORIGINS = (import.meta.env.VITE_ALLOWED_MODULE_ORIGINS || '')
@@ -10,12 +10,7 @@ const ALLOWED_EXTERNAL_ORIGINS = (import.meta.env.VITE_ALLOWED_MODULE_ORIGINS ||
   .filter(Boolean);
 
 /**
- * UniversalModuleLoader: Ngàm cắm đa năng (Universal UI Adapter)
- *
- * Hỗ trợ 3 cơ chế tích hợp Micro-Frontend với kiểm tra origin/URL an toàn:
- * 1. Iframe (Sandboxed, loại bỏ allow-same-origin để cô lập storage/cookie)
- * 2. Web Components (Đóng gói Shadow DOM độc lập framework)
- * 3. Vite Module Federation (Nạp bundle Javascript từ xa trong allowlist)
+ * UniversalModuleLoader: Supports sandboxed iframe, web-component, and federation mounts.
  */
 function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
   const { module_id, name, frontend_type, remote_entry_url, requires_auth } = moduleConfig;
@@ -28,33 +23,22 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
 
   const isUrlSafe = isSafeModuleUrl(remote_entry_url, window.location.origin, ALLOWED_EXTERNAL_ORIGINS);
 
-  // Ném lỗi trong phase render để React ErrorBoundary thực sự bắt được lỗi nạp module async
   if (loadError) {
     throw loadError;
   }
 
-  // 1. KIỂM SOÁT BẢO MẬT & ĐỊNH DANH (CAMS Zero-Trust)
   useEffect(() => {
-    const handleAuthChange = () => {
-      setIsAuthenticated(!!CoreAuth.getUser());
-    };
-
+    const handleAuthChange = () => setIsAuthenticated(!!CoreAuth.getUser());
     window.addEventListener('MODULAR_OS_AUTH_CHANGED', handleAuthChange);
     return () => window.removeEventListener('MODULAR_OS_AUTH_CHANGED', handleAuthChange);
   }, []);
 
-  // 2. NẠP MODULE THEO CHỦNG LOẠI
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
     setLoadError(null);
 
-    if (!isUrlSafe) {
-      setIsLoading(false);
-      return;
-    }
-
-    if (requires_auth && !isAuthenticated) {
+    if (!isUrlSafe || (requires_auth && !isAuthenticated)) {
       setIsLoading(false);
       return;
     }
@@ -62,7 +46,6 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
     const loadModule = async () => {
       try {
         if (frontend_type === 'iframe') {
-          // Iframe sẽ tự kích hoạt onLoad khi hoàn tất
           if (isMounted) setIsLoading(false);
         } else if (frontend_type === 'web-component') {
           if (!document.querySelector(`script[data-module="${module_id}"]`)) {
@@ -73,11 +56,10 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
 
             await new Promise((resolve, reject) => {
               script.onload = resolve;
-              script.onerror = () => reject(new Error(`Không thể nạp Web Component script từ: ${remote_entry_url}`));
+              script.onerror = () => reject(new Error(`Failed to load web component: ${remote_entry_url}`));
               document.head.appendChild(script);
             });
           }
-
           if (isMounted) setIsLoading(false);
         } else if (frontend_type === 'federation') {
           const remoteModule = await import(/* @vite-ignore */ remote_entry_url);
@@ -96,123 +78,49 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
     };
 
     loadModule();
-
-    return () => {
-      isMounted = false;
-    };
+    return () => { isMounted = false; };
   }, [module_id, frontend_type, remote_entry_url, requires_auth, isAuthenticated, isUrlSafe]);
 
-  // 3. CẦU NỐI POSTMESSAGE CHO IFRAME (Kiểm tra chính xác event.source)
   useEffect(() => {
     if (frontend_type !== 'iframe') return;
-
     const handleIframeBridge = (event) => {
       const iframeWindow = iframeRef.current?.contentWindow;
       if (!iframeWindow || event.source !== iframeWindow) return;
-
       if (event.data?.type === 'MODULAR_OS_REQUIRE_LOGIN') {
         CoreAuth.requireLogin();
       }
     };
-
     window.addEventListener('message', handleIframeBridge);
     return () => window.removeEventListener('message', handleIframeBridge);
   }, [frontend_type]);
 
-  // Chặn URL không hợp lệ hoặc nằm ngoài allowlist
   if (!isUrlSafe) {
     return (
-      <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '60vh',
-        padding: '2rem'
-      }}>
-        <div style={{
-          maxWidth: '520px',
-          width: '100%',
-          background: 'rgba(17, 24, 39, 0.85)',
-          border: '1px solid rgba(239, 68, 68, 0.35)',
-          borderRadius: '16px',
-          padding: '2rem',
-          textAlign: 'center'
-        }}>
-          <div style={{
-            display: 'inline-flex',
-            padding: '14px',
-            borderRadius: '50%',
-            background: 'rgba(239, 68, 68, 0.12)',
-            color: '#f87171',
-            marginBottom: '1rem'
-          }}>
-            <ShieldAlert size={36} />
+      <div style={{ maxWidth: '600px', margin: '32px auto' }}>
+        <div className="mos-callout is-err">
+          <div>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>Blocked module entry URL</strong>
+            <span style={{ color: 'var(--text-1)', fontSize: '12.5px' }}>
+              Entry URL for <code>{module_id}</code> failed origin allowlist validation.
+            </span>
           </div>
-          <h3 style={{ fontSize: '1.2rem', fontWeight: '700', marginBottom: '0.5rem', color: '#fca5a5' }}>
-            Đã chặn nạp Module vì lý do bảo mật
-          </h3>
-          <p style={{ color: '#94a3b8', fontSize: '0.9rem', lineHeight: '1.5' }}>
-            Đường dẫn nạp của module <strong style={{ color: '#e2e8f0' }}>{name}</strong> không hợp lệ hoặc nằm ngoài danh sách origin được phép.
-          </p>
         </div>
       </div>
     );
   }
 
-  // Nếu module yêu cầu auth mà chưa đăng nhập -> Chặn và hiển thị yêu cầu
   if (requires_auth && !isAuthenticated) {
     return (
-      <div style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: '60vh',
-        padding: '2rem'
-      }}>
-        <div style={{
-          maxWidth: '480px',
-          width: '100%',
-          background: 'rgba(17, 24, 39, 0.8)',
-          border: '1px solid rgba(99, 102, 241, 0.25)',
-          borderRadius: '16px',
-          padding: '2.5rem',
-          textAlign: 'center',
-          backdropFilter: 'blur(12px)'
-        }}>
-          <div style={{
-            display: 'inline-flex',
-            padding: '16px',
-            borderRadius: '50%',
-            background: 'rgba(99, 102, 241, 0.1)',
-            color: '#818cf8',
-            marginBottom: '1rem'
-          }}>
-            <Lock size={36} />
+      <div style={{ maxWidth: '520px', margin: '32px auto' }}>
+        <div className="mos-callout is-accent">
+          <div>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>Authentication required</strong>
+            <span style={{ color: 'var(--text-1)', fontSize: '12.5px' }}>
+              Module <code>{module_id}</code> requires a valid CAMS JWT session.
+            </span>
           </div>
-          <h3 style={{ fontSize: '1.25rem', fontWeight: '700', marginBottom: '0.5rem' }}>
-            Yêu cầu Đăng nhập Hệ sinh thái
-          </h3>
-          <p style={{ color: '#94a3b8', fontSize: '0.9rem', marginBottom: '1.5rem', lineHeight: '1.5' }}>
-            Module <strong style={{ color: '#e2e8f0' }}>{name}</strong> được thiết lập bảo mật cấp độ cao (requires_auth). Bạn cần đăng nhập qua CAMS Core Identity để tiếp tục.
-          </p>
-          <button
-            onClick={() => CoreAuth.requireLogin()}
-            style={{
-              padding: '0.75rem 1.75rem',
-              background: '#4f46e5',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '8px',
-              fontWeight: '600',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem'
-            }}
-          >
-            <ShieldCheck size={18} /> Đăng nhập ngay
+          <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-sm">
+            Sign In
           </button>
         </div>
       </div>
@@ -223,29 +131,28 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
     <div style={{
       width: '100%',
       height: fullscreen ? '100vh' : 'auto',
-      minHeight: fullscreen ? '100vh' : '80vh',
+      minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)',
       position: 'relative',
-      margin: 0,
-      padding: 0
     }}>
       {isLoading && (
         <div style={{
           position: 'absolute',
           inset: 0,
           display: 'flex',
-          flexDirection: 'column',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'rgba(3, 7, 18, 0.6)',
-          backdropFilter: 'blur(4px)',
-          zIndex: 10
+          gap: '8px',
+          background: 'var(--bg-0)',
+          color: 'var(--text-1)',
+          fontFamily: 'var(--font-mono)',
+          fontSize: '12px',
+          zIndex: 10,
         }}>
-          <Loader2 className="animate-spin" size={40} style={{ color: '#6366f1', marginBottom: '1rem' }} />
-          <p style={{ color: '#cbd5e1', fontSize: '0.9rem' }}>Đang nạp module [{name}] qua ngàm {frontend_type}...</p>
+          <Loader2 size={15} className="animate-spin" style={{ color: 'var(--accent)' }} />
+          <span>Mounting {module_id} ({frontend_type})...</span>
         </div>
       )}
 
-      {/* 1. NGÀM IFRAME (Sandboxed strict: không cấp allow-same-origin) */}
       {frontend_type === 'iframe' && (
         <iframe
           ref={iframeRef}
@@ -255,41 +162,31 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
           referrerPolicy="no-referrer"
           style={{
             width: '100%',
-            height: fullscreen ? '100vh' : '85vh',
-            border: 'none',
-            borderRadius: fullscreen ? '0px' : '12px',
+            height: fullscreen ? '100vh' : 'calc(100vh - 180px)',
+            border: fullscreen ? 'none' : '1px solid var(--border)',
+            borderRadius: fullscreen ? '0px' : '4px',
             display: 'block',
-            background: 'transparent'
+            background: 'var(--bg-0)',
           }}
           onLoad={() => setIsLoading(false)}
         />
       )}
 
-      {/* 2. NGÀM WEB COMPONENT (Không truyền JWT thô qua DOM attribute) */}
       {frontend_type === 'web-component' && (
-        <div ref={containerRef} style={{ width: '100%', minHeight: fullscreen ? '100vh' : '75vh' }}>
-          {React.createElement(`modular-${module_id}`, {
-            'data-module-id': module_id
-          })}
+        <div ref={containerRef} style={{ width: '100%', minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)' }}>
+          {React.createElement(`modular-${module_id}`, { 'data-module-id': module_id })}
         </div>
       )}
 
-      {/* 3. NGÀM VITE MODULE FEDERATION */}
       {frontend_type === 'federation' && federationComponent && (
-        <div style={{ width: '100%', minHeight: fullscreen ? '100vh' : '75vh' }}>
-          {React.createElement(federationComponent, {
-            bridge: CoreBridge,
-            auth: CoreAuth
-          })}
+        <div style={{ width: '100%', minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)' }}>
+          {React.createElement(federationComponent, { bridge: CoreBridge, auth: CoreAuth })}
         </div>
       )}
     </div>
   );
 }
 
-/**
- * UniversalModuleLoader xuất xưởng đã bọc ErrorBoundary
- */
 export function UniversalModuleLoader({ moduleConfig, fullscreen = false }) {
   if (!moduleConfig) return null;
 

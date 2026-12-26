@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
-import { Activity, CheckCircle2, Layers, Puzzle, RefreshCw, ShieldAlert, ShieldCheck, Sliders, XCircle } from 'lucide-react';
+import { Activity, CheckCircle2, Layers, Puzzle, RefreshCw, XCircle } from 'lucide-react';
 import { api } from '../api/apiClient';
 import { ModulesTab } from '../components/admin/ModulesTab';
 import { ExtensionsTab } from '../components/admin/ExtensionsTab';
@@ -17,6 +18,8 @@ const EMPTY_MODULE_FORM = {
   is_default_home: false,
 };
 
+const VALID_TABS = new Set(['modules', 'extensions', 'health']);
+
 function generateRandomSecret() {
   const arr = new Uint8Array(24);
   crypto.getRandomValues(arr);
@@ -24,12 +27,19 @@ function generateRandomSecret() {
 }
 
 export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const paramTab = searchParams.get('tab');
+  const activeTab = VALID_TABS.has(paramTab) ? paramTab : 'modules';
+
+  const setActiveTab = (tab) => {
+    setSearchParams({ tab }, { replace: true });
+  };
+
   const [user, setUser] = useState(CoreAuth.getUser());
   const [modules, setModules] = useState([]);
   const [extensions, setExtensions] = useState([]);
   const [healthStatus, setHealthStatus] = useState(null);
   const [eventLogs, setEventLogs] = useState([]);
-  const [activeTab, setActiveTab] = useState('modules');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
   const [feedback, setFeedback] = useState(null);
@@ -67,7 +77,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       setHealthStatus(hData.checks);
       setEventLogs(logData.logs || []);
     } catch (e) {
-      setFeedback({ type: 'error', message: 'Không thể kết nối API Core: ' + e.message });
+      setFeedback({ type: 'error', message: 'Core API error: ' + e.message });
     } finally {
       setIsRefreshing(false);
     }
@@ -120,7 +130,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     if (!text) return;
     navigator.clipboard.writeText(text);
     setCopiedField(fieldName);
-    setTimeout(() => setCopiedField(null), 2500);
+    setTimeout(() => setCopiedField(null), 2000);
   };
 
   const handleCreateModule = (e) => {
@@ -169,7 +179,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   };
 
   const handleRotateSecret = (mod) => {
-    if (!window.confirm(`Xoay khóa HMAC mới cho module [${mod.name}]? Khóa cũ sẽ hết hiệu lực ngay.`)) return;
+    if (!window.confirm(`Rotate HMAC secret for [${mod.module_id}]? The previous secret will immediately become invalid.`)) return;
     runAction(`rotate-mod-${mod.id}`, async () => {
       const res = await api.post(`/admin/modules/${mod.id}/rotate-secret`);
       notifyChange(res.message);
@@ -190,19 +200,23 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
   if (!isSuperAdmin) {
     return (
-      <div className="mos-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '72vh' }}>
-        <div className="mos-card" style={{ maxWidth: '500px', padding: '2.5rem', textAlign: 'center', borderColor: 'rgba(239, 68, 68, 0.35)' }}>
-          <div className="mos-stat-icon" style={{ margin: '0 auto 1rem', width: '56px', height: '56px', borderRadius: '50%', background: 'var(--danger-soft)', color: '#f87171' }}>
-            <ShieldAlert size={30} />
+      <div className="mos-workspace">
+        <div className="mos-page-head">
+          <div>
+            <h1 className="mos-page-title">Control Plane</h1>
+            <p className="mos-page-desc">Restricted kernel administration workspace.</p>
           </div>
-          <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#fca5a5', margin: '0 0 0.65rem' }}>
-            Yêu cầu quyền Super Admin
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: 1.6, margin: '0 0 1.5rem' }}>
-            Khu vực Quản trị Hạt nhân yêu cầu quyền <strong>super_admin</strong>. Hiện tại: {user ? `${user.email} (${user.globalRole})` : 'Chưa đăng nhập'}.
-          </p>
-          <button onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-lg">
-            <ShieldCheck size={18} /> Đăng nhập Super Admin
+        </div>
+
+        <div className="mos-callout is-err">
+          <div>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>403 — Super Admin privilege required</strong>
+            <span style={{ color: 'var(--text-1)', fontSize: '12.5px' }}>
+              Current session: <code>{user ? `${user.email} (${user.globalRole})` : 'unauthenticated'}</code>
+            </span>
+          </div>
+          <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-sm">
+            Sign In as Super Admin
           </button>
         </div>
       </div>
@@ -211,91 +225,70 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
   const activeModules = modules.filter((m) => m.is_active).length;
   const activeExtensions = extensions.filter((e) => e.is_active).length;
-  const infraHealthy = healthStatus?.database === 'connected' && healthStatus?.redis === 'connected';
-
-  const tabs = [
-    { id: 'modules', label: `Modules (${modules.length})`, Icon: Layers },
-    { id: 'extensions', label: `Extensions (${extensions.length})`, Icon: Puzzle },
-    { id: 'health', label: `Health & Logs (${eventLogs.length})`, Icon: Activity },
-  ];
+  const dbOk = healthStatus?.database === 'connected';
+  const redisOk = healthStatus?.redis === 'connected';
 
   return (
-    <div className="mos-container">
+    <div className="mos-workspace">
       {feedback && (
-        <div className={`mos-toast ${feedback.type === 'success' ? 'is-success' : 'is-error'}`} role="status">
-          {feedback.type === 'success' ? <CheckCircle2 size={17} /> : <XCircle size={17} />}
-          {feedback.message}
+        <div className={`mos-toast ${feedback.type === 'success' ? 'is-ok' : 'is-err'}`} role="status">
+          {feedback.type === 'success' ? <CheckCircle2 size={15} style={{ color: 'var(--ok)' }} /> : <XCircle size={15} style={{ color: 'var(--err)' }} />}
+          <span>{feedback.message}</span>
         </div>
       )}
 
-      <div className="mos-toolbar" style={{ borderBottom: '1px solid var(--border)', paddingBottom: '1.35rem', marginBottom: '1.5rem' }}>
+      <div className="mos-page-head">
         <div>
-          <h1 style={{ fontSize: '1.85rem', fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: '0.65rem', margin: 0, letterSpacing: '-0.025em' }}>
-            <Sliders size={26} style={{ color: '#818cf8' }} /> Core Control Plane
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: '0.35rem 0 0' }}>
-            Quản trị động Modules, Extensions, khóa HMAC và giám sát luồng sự kiện Redis.
+          <h1 className="mos-page-title">Control Plane</h1>
+          <p className="mos-page-desc">
+            Manage satellite modules, core extensions, HMAC signing keys, and kernel event diagnostics.
           </p>
         </div>
 
-        <button onClick={fetchAllData} disabled={isRefreshing} className="mos-btn mos-btn-secondary">
-          <RefreshCw size={14} className={isRefreshing ? 'animate-spin' : ''} /> Đồng bộ Lõi
+        <button type="button" onClick={fetchAllData} disabled={isRefreshing} className="mos-btn mos-btn-secondary">
+          <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} /> Sync
         </button>
       </div>
 
-      <div className="mos-stat-grid">
-        <div className="mos-stat-card">
-          <div className="mos-stat-icon" style={{ background: 'var(--accent-soft)', color: '#a5b4fc' }}>
-            <Layers size={20} />
-          </div>
-          <div>
-            <div className="mos-stat-label">Modules (Bật / Tổng)</div>
-            <div className="mos-stat-value">{activeModules} / {modules.length}</div>
-          </div>
+      <div className="mos-telemetry-bar">
+        <div className="mos-metric">
+          <span className="mos-metric-label">Modules</span>
+          <span className="mos-metric-value">{activeModules}/{modules.length}</span>
         </div>
-        <div className="mos-stat-card">
-          <div className="mos-stat-icon" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#d8b4fe' }}>
-            <Puzzle size={20} />
-          </div>
-          <div>
-            <div className="mos-stat-label">Extensions (Bật / Tổng)</div>
-            <div className="mos-stat-value">{activeExtensions} / {extensions.length}</div>
-          </div>
+        <div className="mos-metric">
+          <span className="mos-metric-label">Extensions</span>
+          <span className="mos-metric-value">{activeExtensions}/{extensions.length}</span>
         </div>
-        <div className="mos-stat-card">
-          <div className="mos-stat-icon" style={{ background: infraHealthy ? 'var(--success-soft)' : 'var(--warning-soft)', color: infraHealthy ? '#6ee7b7' : '#fcd34d' }}>
-            <CheckCircle2 size={20} />
-          </div>
-          <div>
-            <div className="mos-stat-label">Hạ tầng DB / Redis</div>
-            <div className="mos-stat-value" style={{ fontSize: '1.05rem', color: infraHealthy ? '#6ee7b7' : '#fcd34d' }}>
-              {infraHealthy ? 'Healthy' : 'Checking'}
-            </div>
-          </div>
+        <div className="mos-metric">
+          <span className="mos-metric-label">MySQL</span>
+          <span className={`mos-status ${dbOk ? 'is-ok' : 'is-warn'}`}>
+            <span className="mos-status-dot" />
+            {healthStatus?.database || 'checking'}
+          </span>
         </div>
-        <div className="mos-stat-card">
-          <div className="mos-stat-icon" style={{ background: 'var(--info-soft)', color: '#7dd3fc' }}>
-            <Activity size={20} />
-          </div>
-          <div>
-            <div className="mos-stat-label">Event Bus Logs</div>
-            <div className="mos-stat-value">{eventLogs.length}</div>
-          </div>
+        <div className="mos-metric">
+          <span className="mos-metric-label">Redis</span>
+          <span className={`mos-status ${redisOk ? 'is-ok' : 'is-warn'}`}>
+            <span className="mos-status-dot" />
+            {healthStatus?.redis || 'checking'}
+          </span>
+        </div>
+        <div className="mos-metric">
+          <span className="mos-metric-label">Event Log</span>
+          <span className="mos-metric-value">{eventLogs.length}</span>
         </div>
       </div>
 
       <div className="mos-tabs" role="tablist">
-        {tabs.map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={activeTab === id}
-            onClick={() => setActiveTab(id)}
-            className={`mos-tab ${activeTab === id ? 'is-active' : ''}`}
-          >
-            <Icon size={16} /> {label}
-          </button>
-        ))}
+        <button type="button" role="tab" aria-selected={activeTab === 'modules'} onClick={() => setActiveTab('modules')} className={`mos-tab ${activeTab === 'modules' ? 'is-active' : ''}`}>
+          <Layers size={14} /> Modules <span className="mos-tab-count">{modules.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === 'extensions'} onClick={() => setActiveTab('extensions')} className={`mos-tab ${activeTab === 'extensions' ? 'is-active' : ''}`}>
+          <Puzzle size={14} /> Extensions <span className="mos-tab-count">{extensions.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={activeTab === 'health'} onClick={() => setActiveTab('health')} className={`mos-tab ${activeTab === 'health' ? 'is-active' : ''}`}>
+          <Activity size={14} /> Health &amp; Logs <span className="mos-tab-count">{eventLogs.length}</span>
+        </button>
       </div>
 
       {activeTab === 'modules' && (
@@ -309,7 +302,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
           onSetHome={(id) => runAction(`mod-home-${id}`, async () => notifyChange((await api.put(`/admin/modules/${id}/set-home`)).message))}
           onUnsetHome={(id) => runAction(`mod-unhome-${id}`, async () => notifyChange((await api.put(`/admin/modules/${id}/unset-home`)).message))}
           onDelete={(id, name) => {
-            if (!window.confirm(`Xóa vĩnh viễn module [${name}]?`)) return;
+            if (!window.confirm(`Permanently remove module [${name}]?`)) return;
             runAction(`mod-del-${id}`, async () => notifyChange((await api.delete(`/admin/modules/${id}`)).message));
           }}
         />
@@ -322,7 +315,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
           onAdd={() => setShowAddExtModal(true)}
           onToggle={(id) => runAction(`ext-toggle-${id}`, async () => notifyChange((await api.put(`/admin/extensions/${id}/toggle`)).message))}
           onDelete={(id, name) => {
-            if (!window.confirm(`Xóa tiện ích [${name}]?`)) return;
+            if (!window.confirm(`Remove extension [${name}]?`)) return;
             runAction(`ext-del-${id}`, async () => notifyChange((await api.delete(`/admin/extensions/${id}`)).message));
           }}
         />

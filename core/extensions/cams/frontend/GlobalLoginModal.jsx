@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { CoreAuth } from '@modular-os/bridge';
-import { Loader2, Lock, Mail, ShieldCheck, X } from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { api } from '../../../frontend-shell/src/api/apiClient';
 
 /**
- * GlobalLoginModal: CAMS centralized login modal (no hardcoded defaults, strict origin check).
+ * GlobalLoginModal: CAMS centralized authentication dialog (strict origin check, empty defaults).
  */
 export function GlobalLoginModal() {
   const [isOpen, setIsOpen] = useState(false);
@@ -49,7 +49,7 @@ export function GlobalLoginModal() {
     try {
       const data = await api.post('/extensions/cams/login', { email, password });
       if (!data.success) {
-        throw new Error(data.message || 'Đăng nhập thất bại.');
+        throw new Error(data.message || 'Authentication failed.');
       }
       CoreAuth.setToken(data.token);
       setPassword('');
@@ -65,75 +65,60 @@ export function GlobalLoginModal() {
 
   return (
     <div className="mos-modal-overlay" role="dialog" aria-modal="true" onClick={(e) => e.target === e.currentTarget && setIsOpen(false)}>
-      <div className="mos-modal" style={{ maxWidth: '430px' }}>
-        <button onClick={() => setIsOpen(false)} className="mos-modal-close" aria-label="Đóng">
-          <X size={18} />
-        </button>
-
-        <div style={{ textAlign: 'center', marginBottom: '1.65rem' }}>
-          <div className="mos-stat-icon" style={{ margin: '0 auto 0.8rem', width: '52px', height: '52px', borderRadius: '14px', background: 'var(--accent-soft)', color: '#a5b4fc' }}>
-            <ShieldCheck size={28} />
+      <form className="mos-modal" style={{ maxWidth: '400px' }} onSubmit={handleLoginSubmit}>
+        <div className="mos-modal-head">
+          <div>
+            <h2 className="mos-modal-title">CAMS Sign In</h2>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>Core Account Management System</span>
           </div>
-          <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#f8fafc', margin: 0 }}>
-            Định Danh Lõi CAMS
-          </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', margin: '0.35rem 0 0' }}>
-            Đăng nhập một lần cho toàn hệ sinh thái Modular-OS v2
-          </p>
+          <button type="button" onClick={() => setIsOpen(false)} className="mos-btn mos-btn-ghost mos-btn-icon" aria-label="Close">
+            <X size={16} />
+          </button>
         </div>
 
-        {errorMessage && (
-          <div style={{
-            background: 'var(--danger-soft)',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            color: '#fca5a5',
-            padding: '0.68rem 0.95rem',
-            borderRadius: '8px',
-            fontSize: '0.82rem',
-            marginBottom: '1rem',
-          }}>
-            {errorMessage}
-          </div>
-        )}
+        <div className="mos-modal-body">
+          {errorMessage && (
+            <div className="mos-callout is-err" style={{ marginBottom: 0, padding: '8px 12px', fontSize: '12.5px' }}>
+              {errorMessage}
+            </div>
+          )}
 
-        <form onSubmit={handleLoginSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.95rem' }}>
           <div>
             <label className="mos-label">Email</label>
-            <div style={{ position: 'relative' }}>
-              <Mail size={15} className="mos-search-icon" />
-              <input
-                type="email"
-                required
-                autoComplete="username"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="mos-input mos-input-icon"
-              />
-            </div>
+            <input
+              type="email"
+              required
+              autoComplete="username"
+              placeholder="name@domain"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="mos-input"
+            />
           </div>
 
           <div>
-            <label className="mos-label">Mật khẩu</label>
-            <div style={{ position: 'relative' }}>
-              <Lock size={15} className="mos-search-icon" />
-              <input
-                type="password"
-                required
-                autoComplete="current-password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mos-input mos-input-icon"
-              />
-            </div>
+            <label className="mos-label">Password</label>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              placeholder="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="mos-input"
+            />
           </div>
+        </div>
 
-          <button type="submit" disabled={isLoading} className="mos-btn mos-btn-primary mos-btn-lg" style={{ width: '100%', marginTop: '0.4rem' }}>
-            {isLoading ? <Loader2 size={18} className="animate-spin" /> : 'Xác Thực & Đăng Nhập'}
+        <div className="mos-modal-foot">
+          <button type="button" onClick={() => setIsOpen(false)} className="mos-btn mos-btn-secondary">
+            Cancel
           </button>
-        </form>
-      </div>
+          <button type="submit" disabled={isLoading} className="mos-btn mos-btn-primary">
+            {isLoading ? <Loader2 size={14} className="animate-spin" /> : 'Sign In'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

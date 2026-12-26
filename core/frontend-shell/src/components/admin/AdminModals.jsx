@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Check, Code, Copy, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { Check, Copy, RefreshCw, X } from 'lucide-react';
 
 function useEscapeClose(onClose) {
   useEffect(() => {
@@ -25,28 +25,22 @@ export function ModuleFormModal({
 
   return (
     <div className="mos-modal-overlay" role="dialog" aria-modal="true" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="mos-modal">
-        <button onClick={onClose} className="mos-modal-close" aria-label="Đóng">
-          <X size={18} />
-        </button>
+      <form className="mos-modal" onSubmit={onSubmit}>
+        <div className="mos-modal-head">
+          <h3 className="mos-modal-title">{isEdit ? 'Edit Module' : 'Register Module'}</h3>
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-ghost mos-btn-icon" aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
 
-        <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f8fafc', margin: '0 0 0.35rem' }}>
-          {isEdit ? 'Chỉnh Sửa Module' : 'Đăng Ký Module Mới'}
-        </h3>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.84rem', margin: '0 0 1.25rem' }}>
-          {isEdit
-            ? 'Để trống khóa HMAC nếu muốn giữ nguyên khóa hiện tại.'
-            : 'Khai báo module vệ tinh để Host Shell và Gateway tự động nạp.'}
-        </p>
-
-        <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+        <div className="mos-modal-body">
           {!isEdit && (
             <div>
-              <label className="mos-label">Module ID (duy nhất)</label>
+              <label className="mos-label">Module ID</label>
               <input
                 type="text"
                 required
-                placeholder="starter-example"
+                placeholder="example-module"
                 value={form.module_id}
                 onChange={(e) => setForm({ ...form, module_id: e.target.value })}
                 className="mos-input mos-mono"
@@ -55,11 +49,11 @@ export function ModuleFormModal({
           )}
 
           <div>
-            <label className="mos-label">Tên Hiển Thị</label>
+            <label className="mos-label">Display Name</label>
             <input
               type="text"
               required
-              placeholder="Tên module"
+              placeholder="Module display name"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               className="mos-input"
@@ -68,42 +62,43 @@ export function ModuleFormModal({
 
           <div className="mos-grid-2">
             <div>
-              <label className="mos-label">Ngàm UI</label>
+              <label className="mos-label">Mount Strategy</label>
               <select
                 value={form.frontend_type}
                 onChange={(e) => setForm({ ...form, frontend_type: e.target.value })}
-                className="mos-input"
+                className="mos-select"
               >
-                <option value="iframe">Sandboxed Iframe</option>
-                <option value="federation">Vite Federation</option>
-                <option value="web-component">Web Component</option>
+                <option value="iframe">iframe (sandboxed)</option>
+                <option value="federation">federation</option>
+                <option value="web-component">web-component</option>
               </select>
             </div>
 
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-                <label className="mos-label" style={{ marginBottom: 0 }}>Khóa HMAC</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '5px' }}>
+                <label className="mos-label" style={{ marginBottom: 0 }}>HMAC Secret</label>
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, secret_key: onGenerateSecret() })}
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#a5b4fc',
-                    fontSize: '0.73rem',
-                    fontWeight: 700,
+                    color: 'var(--accent)',
+                    fontSize: '11.5px',
+                    fontWeight: 500,
                     cursor: 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '0.25rem',
+                    gap: '4px',
+                    padding: 0,
                   }}
                 >
-                  <RefreshCw size={11} /> {isEdit ? 'Đổi mới' : 'Tự sinh'}
+                  <RefreshCw size={11} /> Generate
                 </button>
               </div>
               <input
                 type="text"
-                placeholder={isEdit ? 'Để trống giữ khóa cũ' : 'Để trống server tự sinh'}
+                placeholder={isEdit ? 'Blank keeps existing' : 'Blank auto-generates'}
                 value={form.secret_key}
                 onChange={(e) => setForm({ ...form, secret_key: e.target.value })}
                 className="mos-input mos-mono"
@@ -123,38 +118,36 @@ export function ModuleFormModal({
             />
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.84rem', color: '#cbd5e1', cursor: 'pointer' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '2px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-1)', cursor: 'pointer' }}>
               <input
                 type="checkbox"
                 checked={form.requires_auth}
                 onChange={(e) => setForm({ ...form, requires_auth: e.target.checked })}
               />
-              Bắt buộc xác thực JWT (CAMS Auth)
+              Require CAMS JWT authentication
             </label>
 
             {!isEdit && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.84rem', color: '#cbd5e1', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--text-1)', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={form.is_default_home}
                   onChange={(e) => setForm({ ...form, is_default_home: e.target.checked })}
                 />
-                Đặt làm Trang chủ mặc định (/)
+                Delegate root route (/) to this module
               </label>
             )}
           </div>
+        </div>
 
-          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-            <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary" style={{ flex: 1 }}>
-              Hủy
-            </button>
-            <button type="submit" disabled={loading} className="mos-btn mos-btn-primary" style={{ flex: 2 }}>
-              {loading ? 'Đang lưu...' : isEdit ? 'Lưu Thay Đổi' : 'Xác Nhận Đăng Ký'}
-            </button>
-          </div>
-        </form>
-      </div>
+        <div className="mos-modal-foot">
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary">Cancel</button>
+          <button type="submit" disabled={loading} className="mos-btn mos-btn-primary">
+            {loading ? 'Saving...' : isEdit ? 'Save Changes' : 'Register Module'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -164,16 +157,17 @@ export function ExtensionFormModal({ form, setForm, loading, onSubmit, onClose }
 
   return (
     <div className="mos-modal-overlay" role="dialog" aria-modal="true" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="mos-modal" style={{ maxWidth: '460px' }}>
-        <button onClick={onClose} className="mos-modal-close" aria-label="Đóng">
-          <X size={18} />
-        </button>
-        <h3 style={{ fontSize: '1.2rem', fontWeight: 800, color: '#f8fafc', margin: '0 0 1.1rem' }}>
-          Đăng Ký Tiện Ích Lõi Mới
-        </h3>
-        <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+      <form className="mos-modal" style={{ maxWidth: '440px' }} onSubmit={onSubmit}>
+        <div className="mos-modal-head">
+          <h3 className="mos-modal-title">Register Extension</h3>
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-ghost mos-btn-icon" aria-label="Close">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mos-modal-body">
           <div>
-            <label className="mos-label">Identifier (duy nhất)</label>
+            <label className="mos-label">Identifier</label>
             <input
               type="text"
               required
@@ -184,7 +178,7 @@ export function ExtensionFormModal({ form, setForm, loading, onSubmit, onClose }
             />
           </div>
           <div>
-            <label className="mos-label">Tên Tiện Ích</label>
+            <label className="mos-label">Display Name</label>
             <input
               type="text"
               required
@@ -194,16 +188,15 @@ export function ExtensionFormModal({ form, setForm, loading, onSubmit, onClose }
               className="mos-input"
             />
           </div>
-          <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.5rem' }}>
-            <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary" style={{ flex: 1 }}>
-              Hủy
-            </button>
-            <button type="submit" disabled={loading} className="mos-btn mos-btn-primary" style={{ flex: 2 }}>
-              {loading ? 'Đang đăng ký...' : 'Đăng Ký'}
-            </button>
-          </div>
-        </form>
-      </div>
+        </div>
+
+        <div className="mos-modal-foot">
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary">Cancel</button>
+          <button type="submit" disabled={loading} className="mos-btn mos-btn-primary">
+            {loading ? 'Saving...' : 'Register'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -231,90 +224,74 @@ await publishEvent({
 
   return (
     <div className="mos-modal-overlay" role="dialog" aria-modal="true" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="mos-modal" style={{ maxWidth: '620px', borderColor: 'rgba(16, 185, 129, 0.42)' }}>
-        <button onClick={onClose} className="mos-modal-close" aria-label="Đóng">
-          <X size={18} />
-        </button>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.15rem' }}>
-          <div className="mos-stat-icon" style={{ background: 'var(--success-soft)', color: '#6ee7b7' }}>
-            <ShieldCheck size={21} />
-          </div>
+      <div className="mos-modal" style={{ maxWidth: '600px' }}>
+        <div className="mos-modal-head">
           <div>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: '#f8fafc', margin: 0 }}>
-              Thông Tin Định Danh & Khóa Ký Số
-            </h3>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              Module: <strong style={{ color: '#fff' }}>{module.name}</strong>
-            </span>
+            <h3 className="mos-modal-title">Module Credentials</h3>
+            <span className="mos-mono" style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>{module.module_id}</span>
           </div>
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-ghost mos-btn-icon" aria-label="Close">
+            <X size={16} />
+          </button>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginBottom: '1.2rem' }}>
-          <div style={{ background: 'rgba(2, 6, 23, 0.6)', border: '1px solid var(--border)', borderRadius: '10px', padding: '0.8rem 1rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
-              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Header: X-Module-ID</span>
-              <button onClick={() => onCopy(module.module_id, 'mod_id')} className="mos-btn mos-btn-ghost mos-btn-sm">
-                {copiedField === 'mod_id' ? <Check size={12} /> : <Copy size={12} />}
-                {copiedField === 'mod_id' ? 'Đã chép' : 'Sao chép'}
-              </button>
-            </div>
-            <code style={{ fontSize: '0.9rem', color: '#6ee7b7', fontWeight: 700 }}>{module.module_id}</code>
-          </div>
-
-          <div style={{
-            background: 'rgba(2, 6, 23, 0.6)',
-            border: issuedSecret ? '1px solid rgba(245, 158, 11, 0.5)' : '1px solid var(--border)',
-            borderRadius: '10px',
-            padding: '0.8rem 1rem',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                {issuedSecret ? 'HMAC Secret Key (CHỈ HIỂN THỊ 1 LẦN)' : 'HMAC Secret Key (Đã mã hóa)'}
-              </span>
-              <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center' }}>
-                {issuedSecret && (
-                  <button onClick={() => onCopy(issuedSecret, 'secret_key')} className="mos-btn mos-btn-ghost mos-btn-sm">
-                    {copiedField === 'secret_key' ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedField === 'secret_key' ? 'Đã chép' : 'Sao chép'}
-                  </button>
-                )}
-                <button
-                  onClick={() => onRotate(module)}
-                  disabled={rotating}
-                  className="mos-btn mos-btn-sm"
-                  style={{ background: 'var(--warning-soft)', borderColor: 'rgba(245,158,11,0.35)', color: '#fcd34d' }}
-                >
-                  <RefreshCw size={12} /> {rotating ? 'Đang xoay...' : 'Xoay khóa'}
+        <div className="mos-modal-body">
+          <div className="mos-panel">
+            <div className="mos-kv-row">
+              <span className="mos-kv-key">X-Module-ID</span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <code style={{ fontSize: '12px' }}>{module.module_id}</code>
+                <button type="button" onClick={() => onCopy(module.module_id, 'mod_id')} className="mos-btn mos-btn-ghost mos-btn-sm">
+                  {copiedField === 'mod_id' ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedField === 'mod_id' ? 'Copied' : 'Copy'}
                 </button>
               </div>
             </div>
-            <code style={{ fontSize: '0.88rem', color: issuedSecret ? '#fcd34d' : 'var(--text-muted)', fontWeight: 700, wordBreak: 'break-all' }}>
-              {issuedSecret || module.secret_key_preview || '(Đã mã hóa — nhấn Xoay khóa để cấp khóa mới)'}
-            </code>
-            {issuedSecret && (
-              <p style={{ margin: '0.4rem 0 0', fontSize: '0.74rem', color: '#fcd34d' }}>
-                Lưu khóa này vào biến môi trường Backend của module ngay. Đóng cửa sổ sẽ không hiển thị lại.
-              </p>
-            )}
+            <div className="mos-kv-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span className="mos-kv-key">
+                  {issuedSecret ? 'HMAC Secret (shown once)' : 'HMAC Secret (encrypted)'}
+                </span>
+                <div style={{ display: 'inline-flex', gap: '6px' }}>
+                  {issuedSecret && (
+                    <button type="button" onClick={() => onCopy(issuedSecret, 'secret_key')} className="mos-btn mos-btn-secondary mos-btn-sm">
+                      {copiedField === 'secret_key' ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedField === 'secret_key' ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => onRotate(module)} disabled={rotating} className="mos-btn mos-btn-danger mos-btn-sm">
+                    <RefreshCw size={12} /> {rotating ? 'Rotating...' : 'Rotate Secret'}
+                  </button>
+                </div>
+              </div>
+              <code className="mos-code" style={{ color: issuedSecret ? 'var(--warn)' : 'var(--text-1)', wordBreak: 'break-all' }}>
+                {issuedSecret || module.secret_key_preview || 'encrypted (rotate to issue a new key)'}
+              </code>
+            </div>
+          </div>
+
+          {issuedSecret && (
+            <div className="mos-callout is-warn" style={{ marginBottom: 0 }}>
+              <span style={{ fontSize: '12px' }}>
+                Store this secret in your module backend <code>MODULE_SECRET</code> environment variable now. It cannot be retrieved after closing this dialog.
+              </span>
+            </div>
+          )}
+
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
+              <span className="mos-label" style={{ marginBottom: 0 }}>@modular-os/bridge/server usage</span>
+              <button type="button" onClick={() => onCopy(snippet, 'code')} className="mos-btn mos-btn-ghost mos-btn-sm">
+                {copiedField === 'code' ? <Check size={12} /> : <Copy size={12} />}
+                {copiedField === 'code' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <pre className="mos-code">{snippet}</pre>
           </div>
         </div>
 
-        <div style={{ background: 'rgba(2, 6, 23, 0.5)', borderRadius: '10px', padding: '0.9rem', border: '1px solid var(--border)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-            <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#a5b4fc', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-              <Code size={13} /> @modular-os/bridge/server
-            </span>
-            <button onClick={() => onCopy(snippet, 'code')} className="mos-btn mos-btn-ghost mos-btn-sm">
-              {copiedField === 'code' ? <Check size={12} /> : <Copy size={12} />}
-              {copiedField === 'code' ? 'Đã chép' : 'Copy mã'}
-            </button>
-          </div>
-          <pre className="mos-code-block">{snippet}</pre>
-        </div>
-
-        <div style={{ marginTop: '1.25rem', textAlign: 'right' }}>
-          <button onClick={onClose} className="mos-btn mos-btn-success">Đóng</button>
+        <div className="mos-modal-foot">
+          <button type="button" onClick={onClose} className="mos-btn mos-btn-secondary">Close</button>
         </div>
       </div>
     </div>

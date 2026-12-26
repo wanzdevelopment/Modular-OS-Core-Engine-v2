@@ -7,7 +7,7 @@ import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { DelegatedModuleLayout } from '../layouts/DelegatedModuleLayout';
 import { useBootstrap } from '../core/BootstrapContext';
-import { TYPE_BADGE_CLASS } from '../components/admin/adminStyles';
+import { TYPE_TAG_CLASS } from '../components/admin/adminStyles';
 
 function ModuleRouteWrapper({ modules }) {
   const { moduleId } = useParams();
@@ -15,16 +15,16 @@ function ModuleRouteWrapper({ modules }) {
 
   if (!moduleConfig) {
     return (
-      <div className="mos-container" style={{ textAlign: 'center', paddingTop: '6rem' }}>
-        <div className="mos-card" style={{ maxWidth: '500px', margin: '0 auto', padding: '2.5rem' }}>
-          <h2 style={{ color: '#fca5a5', fontSize: '1.35rem', margin: '0 0 0.6rem' }}>
-            Module không tồn tại hoặc đang tắt
-          </h2>
-          <p style={{ color: 'var(--text-muted)', margin: '0 0 1.5rem', fontSize: '0.9rem' }}>
-            Không tìm thấy module <code>{moduleId}</code> trong Core Registry.
-          </p>
-          <Link to="/admin/hub" className="mos-btn mos-btn-primary">
-            <ArrowLeft size={15} /> Quay lại Portal Hub
+      <div className="mos-workspace">
+        <div className="mos-callout is-err">
+          <div>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>Module unavailable</strong>
+            <span style={{ color: 'var(--text-1)' }}>
+              No active entry found for <code>{moduleId}</code> in the module registry.
+            </span>
+          </div>
+          <Link to="/admin/hub" className="mos-btn mos-btn-secondary mos-btn-sm">
+            <ArrowLeft size={13} /> Portal Hub
           </Link>
         </div>
       </div>
@@ -32,32 +32,30 @@ function ModuleRouteWrapper({ modules }) {
   }
 
   return (
-    <div className="mos-shell">
-      <div className="mos-header">
-        <div className="mos-header-inner" style={{ paddingTop: '0.6rem', paddingBottom: '0.6rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <Link to="/admin/hub" className="mos-btn mos-btn-ghost mos-btn-sm">
-              <ArrowLeft size={14} /> Portal Hub
-            </Link>
-            <span style={{ color: 'var(--text-dim)' }}>/</span>
-            <span style={{ fontSize: '0.9rem', color: '#f8fafc', fontWeight: 700 }}>{moduleConfig.name}</span>
-            <code style={{ fontSize: '0.72rem', color: '#a5b4fc', background: 'var(--accent-soft)', padding: '0.15rem 0.45rem', borderRadius: '6px' }}>
-              {moduleConfig.module_id}
-            </code>
-            <span className={`mos-badge ${TYPE_BADGE_CLASS[moduleConfig.frontend_type] || 'mos-badge-iframe'}`}>
-              {moduleConfig.frontend_type}
-            </span>
-          </div>
+    <div className="mos-module-stage">
+      <div className="mos-module-meta">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: '14px', fontWeight: 600 }}>{moduleConfig.name}</strong>
+          <code style={{ fontSize: '12px', color: 'var(--text-1)' }}>{moduleConfig.module_id}</code>
+          <span className={`mos-tag ${TYPE_TAG_CLASS[moduleConfig.frontend_type] || ''}`}>
+            {moduleConfig.frontend_type}
+          </span>
+          <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-2)' }}>
+            {moduleConfig.remote_entry_url}
+          </span>
+        </div>
 
-          <Link to="/admin/registry" className="mos-btn mos-btn-secondary mos-btn-sm">
-            <Sliders size={13} /> Quản Trị Lõi
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Link to="/admin/hub" className="mos-btn mos-btn-ghost mos-btn-sm">
+            <ArrowLeft size={13} /> Hub
+          </Link>
+          <Link to="/admin/registry?tab=modules" className="mos-btn mos-btn-secondary mos-btn-sm">
+            <Sliders size={13} /> Registry
           </Link>
         </div>
       </div>
 
-      <div className="mos-main" style={{ padding: '1rem 1.25rem' }}>
-        <UniversalModuleLoader moduleConfig={moduleConfig} />
-      </div>
+      <UniversalModuleLoader moduleConfig={moduleConfig} />
     </div>
   );
 }
@@ -67,11 +65,9 @@ export function AppRouter() {
 
   if (isLoading) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
-        <Loader2 size={38} className="animate-spin" style={{ color: 'var(--accent)', marginBottom: '0.9rem' }} />
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
-          Đang khởi tạo Modular-OS v2 Shell...
-        </p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', gap: '10px', color: 'var(--text-1)', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+        <Loader2 size={16} className="animate-spin" style={{ color: 'var(--accent)' }} />
+        <span>Initializing ModularOS v2 kernel shell...</span>
       </div>
     );
   }
@@ -102,11 +98,12 @@ export function AppRouter() {
           }
         />
         <Route path="registry" element={<AdminDashboard onRefresh={fetchModules} />} />
+        <Route path="module-view/:moduleId" element={<ModuleRouteWrapper modules={modules} />} />
       </Route>
 
       <Route path="/portal" element={<Navigate to="/admin/hub" replace />} />
       <Route path="/core-admin" element={<Navigate to="/admin/registry" replace />} />
-      <Route path="/m/:moduleId" element={<ModuleRouteWrapper modules={modules} />} />
+      <Route path="/m/:moduleId" element={<AdminLayout><ModuleRouteWrapper modules={modules} /></AdminLayout>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

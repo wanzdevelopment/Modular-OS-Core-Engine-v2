@@ -1,18 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
-import { Bell, CheckCheck, Radio, Sparkles, UserCheck } from 'lucide-react';
+import { Bell } from 'lucide-react';
 import { api } from '../../../frontend-shell/src/api/apiClient';
 
 export function NotificationBell() {
-  const [notifications, setNotifications] = useState([
-    {
-      id: 'init-1',
-      title: 'Modular-OS v2 sẵn sàng',
-      message: 'Microkernel & Redis Pub/Sub SSE đang hoạt động ổn định.',
-      time: 'Hệ thống',
-      type: 'info',
-    },
-  ]);
+  const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -38,25 +30,25 @@ export function NotificationBell() {
   }, []);
 
   useEffect(() => {
-    const pushItem = (title, message, type) => {
+    const pushItem = (title, message, tag) => {
       setNotifications((prev) => [{
         id: `${Date.now()}-${Math.random()}`,
         title,
         message,
         time: new Date().toLocaleTimeString(),
-        type,
+        tag,
       }, ...prev.slice(0, 29)]);
       setUnreadCount((c) => c + 1);
     };
 
     const unsubStarter = CoreBridge.on('STARTER_MESSAGE_SENT', (p) =>
-      pushItem(`Emitter • ${p.sender || 'module'}`, p.message || '', 'event')
+      pushItem(p.sender || 'starter-emitter', p.message || '', 'EVENT')
     );
     const unsubProfile = CoreBridge.on('USER_PROFILE_UPDATED', (p) =>
-      pushItem('Hồ sơ CAMS cập nhật', `${p.display_name || p.email} vừa cập nhật hồ sơ.`, 'profile')
+      pushItem('profile.updated', p.display_name || p.email || '', 'CAMS')
     );
     const unsubGeneral = CoreBridge.on('NOTIFICATION_SENT', (p) =>
-      pushItem(p.title || 'Thông báo hệ thống', p.message || '', p.type || 'info')
+      pushItem(p.title || 'system', p.message || '', 'SYS')
     );
 
     return () => {
@@ -66,87 +58,54 @@ export function NotificationBell() {
     };
   }, []);
 
-  const getIcon = (type) => {
-    if (type === 'event') return <Radio size={15} style={{ color: '#34d399' }} />;
-    if (type === 'profile') return <UserCheck size={15} style={{ color: '#7dd3fc' }} />;
-    return <Sparkles size={15} style={{ color: '#a5b4fc' }} />;
-  };
-
   return (
     <div ref={dropdownRef} style={{ position: 'relative' }}>
       <button
+        type="button"
         onClick={() => { setIsOpen((o) => !o); if (!isOpen) setUnreadCount(0); }}
-        aria-label="Thông báo"
-        className="mos-btn mos-btn-secondary mos-btn-sm"
-        style={{ position: 'relative', padding: '0.48rem' }}
+        aria-label="Notifications"
+        className="mos-btn mos-btn-ghost mos-btn-icon"
+        style={{ position: 'relative', borderColor: isOpen ? 'var(--border-2)' : 'transparent' }}
       >
-        <Bell size={16} />
+        <Bell size={15} />
         {unreadCount > 0 && (
-          <span style={{
-            position: 'absolute',
-            top: '-5px',
-            right: '-5px',
-            background: '#ef4444',
-            color: '#fff',
-            fontSize: '0.62rem',
-            fontWeight: 800,
-            borderRadius: '999px',
-            minWidth: '17px',
-            height: '17px',
-            display: 'grid',
-            placeItems: 'center',
-            padding: '0 4px',
-            boxShadow: '0 0 12px rgba(239, 68, 68, 0.75)',
-          }}>
-            {unreadCount > 9 ? '9+' : unreadCount}
-          </span>
+          <span className="mos-unread-count">{unreadCount > 9 ? '9+' : unreadCount}</span>
         )}
       </button>
 
       {isOpen && (
         <div className="mos-popover">
-          <div style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '0.9rem 1.1rem',
-            borderBottom: '1px solid var(--border)',
-            background: 'rgba(2, 6, 23, 0.45)',
-          }}>
-            <strong style={{ fontSize: '0.86rem', color: '#f8fafc' }}>
-              Thông báo ({notifications.length})
-            </strong>
-            <button onClick={() => setNotifications([])} className="mos-btn mos-btn-ghost mos-btn-sm">
-              <CheckCheck size={13} /> Xóa hết
+          <div className="mos-panel-head">
+            <span className="mos-panel-title" style={{ fontSize: '12px' }}>
+              Activity <span className="mos-tab-count">{notifications.length}</span>
+            </span>
+            <button type="button" onClick={() => setNotifications([])} className="mos-btn mos-btn-ghost mos-btn-sm">
+              Clear
             </button>
           </div>
 
-          <div style={{ maxHeight: '340px', overflowY: 'auto' }}>
+          <div style={{ maxHeight: '320px', overflowY: 'auto' }}>
             {notifications.length === 0 ? (
-              <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.84rem' }}>
-                Không có thông báo mới.
+              <div style={{ padding: '24px 14px', textAlign: 'center', color: 'var(--text-2)', fontSize: '12px' }}>
+                No notifications received.
               </div>
             ) : (
               notifications.map((n) => (
-                <div key={n.id} style={{
-                  padding: '0.85rem 1.1rem',
-                  borderBottom: '1px solid rgba(148, 163, 184, 0.08)',
-                  display: 'flex',
-                  gap: '0.7rem',
-                  alignItems: 'flex-start',
-                }}>
-                  <div style={{ padding: '7px', borderRadius: '8px', background: 'rgba(255,255,255,0.05)', flexShrink: 0 }}>
-                    {getIcon(n.type)}
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f1f5f9' }}>{n.title}</span>
-                      <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)', flexShrink: 0 }}>{n.time}</span>
+                <div key={n.id} style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                      <span className="mos-tag">{n.tag || n.type || 'SYS'}</span>
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-0)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {n.title}
+                      </span>
                     </div>
-                    <p style={{ margin: '0.2rem 0 0', fontSize: '0.77rem', color: 'var(--text-muted)', lineHeight: 1.45, wordBreak: 'break-word' }}>
-                      {n.message}
-                    </p>
+                    <span className="mos-mono" style={{ fontSize: '10.5px', color: 'var(--text-2)', flexShrink: 0 }}>
+                      {n.time}
+                    </span>
                   </div>
+                  <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-1)', lineHeight: 1.45, wordBreak: 'break-word' }}>
+                    {n.message}
+                  </p>
                 </div>
               ))
             )}
