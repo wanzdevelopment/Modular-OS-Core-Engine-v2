@@ -52,7 +52,7 @@ export function Header({ onToggleSidebar }) {
     } catch {
       // Ignore network/already-expired errors during logout
     } finally {
-      CoreAuth.clearToken();
+      CoreAuth.clearSession();
     }
   };
 

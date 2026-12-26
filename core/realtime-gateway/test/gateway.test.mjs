@@ -347,6 +347,29 @@ test('proxyModuleRequest enforces requires_auth, blocks revoked tokens, and stri
     });
     assert.equal(okRes.status, 200);
     assert.deepEqual(await okRes.json(), { uid: '7', role: 'admin' });
+
+    // HttpOnly cookie auth works for GET and enforces CSRF header on POST
+    const cookieGet = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/priv-mod/me`, {
+      headers: { Cookie: `mos_access_token=${encodeURIComponent(validTok)}` },
+    });
+    assert.equal(cookieGet.status, 200);
+    assert.deepEqual(await cookieGet.json(), { uid: '7', role: 'admin' });
+
+    const cookiePostNoCsrf = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/priv-mod/me`, {
+      method: 'POST',
+      headers: { Cookie: `mos_access_token=${encodeURIComponent(validTok)}` },
+    });
+    assert.equal(cookiePostNoCsrf.status, 403);
+    assert.equal((await cookiePostNoCsrf.json()).error_code, 'CSRF_CHECK_FAILED');
+
+    const cookiePostWithCsrf = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/priv-mod/me`, {
+      method: 'POST',
+      headers: {
+        Cookie: `mos_access_token=${encodeURIComponent(validTok)}`,
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    assert.equal(cookiePostWithCsrf.status, 200);
   } finally {
     proxyServer.close();
     upstream.close();

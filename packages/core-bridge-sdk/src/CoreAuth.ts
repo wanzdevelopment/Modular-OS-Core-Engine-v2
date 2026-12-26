@@ -1,71 +1,140 @@
 /**
- * CoreAuth: Client-side CAMS identity helper (never holds HMAC secrets).
+ * CoreAuth: Memory-only CAMS user session helper.
+ * Access & refresh JWTs live strictly inside HttpOnly cookies (never localStorage).
  */
 
 export interface UserProfile {
     id: number | string;
     email: string;
     displayName: string;
-    avatar?: string;
+    avatar?: string | null;
     globalRole: 'super_admin' | 'admin' | 'user';
 }
 
-export class CoreAuth {
-    private static TOKEN_KEY = 'modular_os_cams_token';
-    private static USER_KEY = 'modular_os_cams_user';
+const LEGACY_TOKEN_KEY = 'modular_os_cams_token';
+const LEGACY_USER_KEY = 'modular_os_cams_user';
 
-    public static getToken(): string | null {
+export class CoreAuth {
+    private static currentUser: UserProfile | null = null;
+    private static refreshPromise: Promise<UserProfile | null> | null = null;
+
+    private static purgeLegacyStorage(): void {
         if (typeof window !== 'undefined' && window.localStorage) {
-            return localStorage.getItem(this.TOKEN_KEY);
+            try {
+                window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+                window.localStorage.removeItem(LEGACY_USER_KEY);
+            } catch {
+                // Ignore inaccessible storage
+            }
         }
+    }
+
+    private static emitAuthChange(): void {
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+                new CustomEvent('MODULAR_OS_AUTH_CHANGED', { detail: { user: this.currentUser } })
+            );
+        }
+    }
+
+    /**
+     * Kept for backward signature compatibility; tokens are never exposed to JavaScript.
+     */
+    public static getToken(): string | null {
         return null;
     }
 
-    public static setToken(token: string): void {
-        if (typeof window !== 'undefined' && window.localStorage) {
-            localStorage.setItem(this.TOKEN_KEY, token);
-            window.dispatchEvent(new CustomEvent('MODULAR_OS_AUTH_CHANGED', { detail: { token } }));
-        }
-    }
-
-    public static clearToken(): void {
-        if (typeof window !== 'undefined' && window.localStorage) {
-            localStorage.removeItem(this.TOKEN_KEY);
-            localStorage.removeItem(this.USER_KEY);
-            window.dispatchEvent(new CustomEvent('MODULAR_OS_AUTH_CHANGED', { detail: { token: null } }));
-        }
-    }
-
     public static getUser(): UserProfile | null {
-        const token = this.getToken();
-        if (!token) return null;
+        return this.currentUser;
+    }
+
+    public static setUser(user: UserProfile | null): void {
+        this.purgeLegacyStorage();
+        this.currentUser = user;
+        this.emitAuthChange();
+    }
+
+    public static clearSession(): void {
+        this.purgeLegacyStorage();
+        this.currentUser = null;
+        this.emitAuthChange();
+    }
+
+    /**
+     * Alias for clearSession().
+     */
+    public static clearToken(): void {
+        this.clearSession();
+    }
+
+    /**
+     * Refresh the HttpOnly access cookie once across concurrent callers to avoid false reuse alerts.
+     */
+    public static async refreshSession(gatewayUrl: string = '/api/core'): Promise<UserProfile | null> {
+        if (this.refreshPromise) {
+            return this.refreshPromise;
+        }
+
+        const base = gatewayUrl.replace(/\/+$/, '');
+        this.refreshPromise = (async () => {
+            try {
+                const response = await fetch(`${base}/extensions/cams/refresh`, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                if (!response.ok) {
+                    this.clearSession();
+                    return null;
+                }
+                const data = await response.json().catch(() => null);
+                if (data?.user) {
+                    this.setUser(data.user);
+                    return data.user as UserProfile;
+                }
+                this.clearSession();
+                return null;
+            } catch {
+                return null;
+            } finally {
+                this.refreshPromise = null;
+            }
+        })();
+
+        return this.refreshPromise;
+    }
+
+    /**
+     * Hydrate in-memory user state from the HttpOnly session cookie (falling back to one refresh).
+     */
+    public static async syncSession(gatewayUrl: string = '/api/core'): Promise<UserProfile | null> {
+        this.purgeLegacyStorage();
+        const base = gatewayUrl.replace(/\/+$/, '');
 
         try {
-            const parts = token.split('.');
-            if (parts.length !== 3) {
-                this.clearToken();
-                return null;
+            const response = await fetch(`${base}/extensions/cams/me`, {
+                method: 'GET',
+                credentials: 'include',
+                headers: { Accept: 'application/json' },
+            });
+
+            if (response.ok) {
+                const data = await response.json().catch(() => null);
+                if (data?.user) {
+                    this.setUser(data.user);
+                    return data.user as UserProfile;
+                }
             }
-            const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-            const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-            const jsonPayload = decodeURIComponent(
-                atob(padded)
-                    .split('')
-                    .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-                    .join('')
-            );
-            const decoded = JSON.parse(jsonPayload);
-            if (decoded.exp && decoded.exp * 1000 <= Date.now()) {
-                this.clearToken();
-                return null;
+
+            if (response.status === 401) {
+                return this.refreshSession(base);
             }
-            return {
-                id: decoded.sub ?? decoded.user_id,
-                email: decoded.email,
-                displayName: decoded.display_name,
-                avatar: decoded.avatar,
-                globalRole: decoded.global_role || decoded.role || 'user',
-            };
+
+            this.clearSession();
+            return null;
         } catch {
             return null;
         }
@@ -81,7 +150,6 @@ export class CoreAuth {
         };
 
         if (window.parent && window.parent !== window) {
-            // Opaque sandboxed iframes have origin "null" and must post with '*'; parent validates event.source.
             const targetOrigin = window.location.origin !== 'null' ? window.location.origin : '*';
             window.parent.postMessage({ type: 'MODULAR_OS_REQUIRE_LOGIN', payload: eventDetail }, targetOrigin);
         }
@@ -93,17 +161,18 @@ export class CoreAuth {
         data: { displayName?: string; avatar?: string },
         gatewayUrl: string = '/api/core'
     ): Promise<boolean> {
-        const token = this.getToken();
-        if (!token) {
+        if (!this.currentUser) {
             this.requireLogin();
             return false;
         }
 
         const response = await fetch(`${gatewayUrl.replace(/\/+$/, '')}/extensions/cams/profile/update`, {
             method: 'POST',
+            credentials: 'include',
             headers: {
                 'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
             },
             body: JSON.stringify(data),
         });
@@ -112,6 +181,10 @@ export class CoreAuth {
             throw new Error(`Cập nhật hồ sơ thất bại: HTTP ${response.status}`);
         }
 
+        const body = await response.json().catch(() => null);
+        if (body?.user) {
+            this.setUser(body.user);
+        }
         return true;
     }
 }

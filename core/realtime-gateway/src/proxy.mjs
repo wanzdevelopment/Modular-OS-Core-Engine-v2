@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import { isTokenRevoked, verifyJwt } from './auth.mjs';
+import { isTokenRevoked, parseCookie, verifyJwt } from './auth.mjs';
 
 const MODULE_PROXY_RE = /^\/api\/modules\/([a-z0-9][a-z0-9\-_]*)(\/.*)?$/;
 const BACKEND_REDIS_PREFIX = 'module:backend:';
@@ -96,17 +96,38 @@ export async function proxyModuleRequest(
   const headers = filterHeaders(req.headers, true);
 
   if (route.requiresAuth) {
+    let rawToken = '';
+    let viaCookie = false;
     const auth = req.headers.authorization;
-    if (!auth || !auth.startsWith('Bearer ')) {
+    if (auth && auth.startsWith('Bearer ')) {
+      rawToken = auth.slice(7).trim();
+    } else {
+      rawToken = parseCookie(req.headers.cookie, 'mos_access_token');
+      viaCookie = Boolean(rawToken);
+    }
+
+    if (!rawToken) {
       sendJson(res, 401, {
         success: false,
         error_code: 'AUTH_TOKEN_REQUIRED',
-        message: `Module [${moduleId}] requires a valid Bearer JWT.`,
+        message: `Module [${moduleId}] requires a valid authentication session.`,
       });
       return;
     }
 
-    const user = verifyJwt(auth.slice(7).trim(), jwtSecret, jwtIssuer);
+    const method = (req.method || 'GET').toUpperCase();
+    if (viaCookie && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      if (req.headers['x-requested-with'] !== 'XMLHttpRequest') {
+        sendJson(res, 403, {
+          success: false,
+          error_code: 'CSRF_CHECK_FAILED',
+          message: 'CSRF validation failed for cookie-authenticated mutation.',
+        });
+        return;
+      }
+    }
+
+    const user = verifyJwt(rawToken, jwtSecret, jwtIssuer);
     if (!user) {
       sendJson(res, 401, {
         success: false,

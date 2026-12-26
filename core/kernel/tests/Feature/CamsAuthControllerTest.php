@@ -74,10 +74,11 @@ class CamsAuthControllerTest extends TestCase
             'password' => 'VeryStrongBootstrapPass#2026',
         ]);
 
+        $expectedTtl = (int) config('modular.jwt.ttl_seconds', 900);
         $response->assertStatus(200)
             ->assertJson([
                 'success' => true,
-                'expires_in' => 28800,
+                'expires_in' => $expectedTtl,
             ])
             ->assertJsonStructure([
                 'token',
@@ -92,7 +93,7 @@ class CamsAuthControllerTest extends TestCase
         $this->assertEquals('super_admin', $decoded->role);
         $this->assertEquals(config('modular.jwt.issuer'), $decoded->iss);
         $this->assertNotEmpty($decoded->jti);
-        $this->assertEquals(28800, $decoded->exp - $decoded->iat);
+        $this->assertEquals($expectedTtl, $decoded->exp - $decoded->iat);
     }
 
     public function test_cams_me_and_logout_revocation(): void
@@ -166,5 +167,72 @@ class CamsAuthControllerTest extends TestCase
 
         $banned->delete();
         $active->delete();
+    }
+
+    public function test_httponly_cookie_auth_csrf_guard_and_refresh_reuse_detection(): void
+    {
+        $user = User::create([
+            'email' => 'testuser@modular-os.internal',
+            'password' => Hash::make('secret12345'),
+            'display_name' => 'Cookie Tester',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        $loginRes = $this->postJson('/api/extensions/cams/login', [
+            'email' => 'testuser@modular-os.internal',
+            'password' => 'secret12345',
+        ])->assertStatus(200);
+
+        $accessCookie = collect($loginRes->headers->getCookies())
+            ->first(fn($c) => $c->getName() === 'mos_access_token');
+        $refreshCookie = collect($loginRes->headers->getCookies())
+            ->first(fn($c) => $c->getName() === 'mos_refresh_token');
+
+        $this->assertNotNull($accessCookie);
+        $this->assertNotNull($refreshCookie);
+        $this->assertTrue($accessCookie->isHttpOnly());
+        $this->assertTrue($refreshCookie->isHttpOnly());
+
+        // Access cookie works without Authorization header
+        $this->call('GET', '/api/extensions/cams/me', [], ['mos_access_token' => $accessCookie->getValue()], [], ['HTTP_ACCEPT' => 'application/json'])
+            ->assertStatus(200)
+            ->assertJsonPath('user.email', 'testuser@modular-os.internal');
+
+        // Cookie mutation without X-Requested-With / Origin fails CSRF check
+        $this->call('POST', '/api/extensions/cams/profile/update', ['displayName' => 'NoCsrf'], ['mos_access_token' => $accessCookie->getValue()], [], ['HTTP_ACCEPT' => 'application/json'])
+            ->assertStatus(403)
+            ->assertJson(['error_code' => 'CSRF_CHECK_FAILED']);
+
+        // With X-Requested-With succeeds
+        $this->call('POST', '/api/extensions/cams/profile/update', ['displayName' => 'WithCsrf'], ['mos_access_token' => $accessCookie->getValue()], [], [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ])->assertStatus(200);
+
+        // Refresh rotates token cleanly
+        $refreshRes = $this->call('POST', '/api/extensions/cams/refresh', [], ['mos_refresh_token' => $refreshCookie->getValue()], [], [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ])->assertStatus(200);
+
+        $newRefresh = collect($refreshRes->headers->getCookies())
+            ->first(fn($c) => $c->getName() === 'mos_refresh_token');
+        $this->assertNotNull($newRefresh);
+        $this->assertNotSame($refreshCookie->getValue(), $newRefresh->getValue());
+
+        // Replaying old refresh token fails AND revokes the new token family
+        $this->call('POST', '/api/extensions/cams/refresh', [], ['mos_refresh_token' => $refreshCookie->getValue()], [], [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ])->assertStatus(401)
+            ->assertJson(['error_code' => 'INVALID_REFRESH_TOKEN']);
+
+        $this->call('POST', '/api/extensions/cams/refresh', [], ['mos_refresh_token' => $newRefresh->getValue()], [], [
+            'HTTP_ACCEPT' => 'application/json',
+            'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest',
+        ])->assertStatus(401);
+
+        $user->delete();
     }
 }

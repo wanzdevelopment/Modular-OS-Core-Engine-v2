@@ -51,7 +51,7 @@ export function GlobalLoginModal() {
       if (!data.success) {
         throw new Error(data.message || 'Authentication failed.');
       }
-      CoreAuth.setToken(data.token);
+      CoreAuth.setUser(data.user);
       setPassword('');
       setIsOpen(false);
     } catch (err) {

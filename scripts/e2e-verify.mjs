@@ -57,7 +57,66 @@ async function run() {
   const unauthSse = await fetch(`${BASE_URL}/api/core/events/stream`);
   assert.equal(unauthSse.status, 401, 'Unauthenticated SSE route must return 401');
 
-  // 2. Login via CAMS
+  // 2. Login via CAMS & verify HttpOnly cookie auth + rotating refresh reuse detection
+  const getCookieValue = (res, name) => {
+    const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+    for (const raw of list) {
+      const pair = raw.split(';', 1)[0];
+      const eq = pair.indexOf('=');
+      if (eq !== -1 && pair.slice(0, eq).trim() === name) return pair.slice(eq + 1).trim();
+    }
+    return '';
+  };
+
+  const cookieLoginRes = await fetch(`${BASE_URL}/api/core/extensions/cams/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
+  assert.equal(cookieLoginRes.status, 200, 'Initial cookie login must succeed');
+  const accessCookie1 = getCookieValue(cookieLoginRes, 'mos_access_token');
+  const refreshCookie1 = getCookieValue(cookieLoginRes, 'mos_refresh_token');
+  assert.ok(accessCookie1 && refreshCookie1, 'Login must set mos_access_token and mos_refresh_token cookies');
+
+  const cookieMe = await fetch(`${BASE_URL}/api/core/extensions/cams/me`, {
+    headers: { Cookie: `mos_access_token=${accessCookie1}`, Accept: 'application/json' },
+  });
+  assert.equal(cookieMe.status, 200, 'GET /me must authenticate via HttpOnly cookie');
+
+  const refreshRes = await fetch(`${BASE_URL}/api/core/extensions/cams/refresh`, {
+    method: 'POST',
+    headers: {
+      Cookie: `mos_refresh_token=${refreshCookie1}`,
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+    },
+  });
+  assert.equal(refreshRes.status, 200, 'Refresh endpoint must rotate cookie token');
+  const refreshCookie2 = getCookieValue(refreshRes, 'mos_refresh_token');
+  assert.ok(refreshCookie2 && refreshCookie2 !== refreshCookie1, 'Rotated refresh token must differ');
+
+  // Replaying old refresh token must fail AND revoke the family
+  const replayRes = await fetch(`${BASE_URL}/api/core/extensions/cams/refresh`, {
+    method: 'POST',
+    headers: {
+      Cookie: `mos_refresh_token=${refreshCookie1}`,
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+    },
+  });
+  assert.equal(replayRes.status, 401, 'Replayed refresh token must be rejected');
+
+  const familyCheckRes = await fetch(`${BASE_URL}/api/core/extensions/cams/refresh`, {
+    method: 'POST',
+    headers: {
+      Cookie: `mos_refresh_token=${refreshCookie2}`,
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+    },
+  });
+  assert.equal(familyCheckRes.status, 401, 'Entire refresh token family must be revoked after reuse');
+
+  // Fresh login for remaining E2E checks
   const loginRes = await fetch(`${BASE_URL}/api/core/extensions/cams/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

@@ -1,10 +1,10 @@
 import { CoreAuth } from '@modular-os/bridge';
 
 /**
- * apiClient: HTTP Client tập trung cho Frontend Shell
- * Tự động gắn Token CAMS và xử lý định dạng JSON & Lỗi HTTP.
+ * apiClient: Centralized HTTP client using HttpOnly cookie auth and deduplicated token refresh.
  */
 const BASE_URL = import.meta.env.VITE_API_URL || '/api/core';
+const AUTH_EXEMPT_RE = /\/extensions\/cams\/(?:login|refresh|logout)$/;
 
 class ApiClient {
   constructor(baseUrl = BASE_URL) {
@@ -12,33 +12,37 @@ class ApiClient {
   }
 
   async request(endpoint, options = {}) {
-    const url = endpoint.startsWith('http') ? endpoint : `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
-    
+    const url = endpoint.startsWith('http')
+      ? endpoint
+      : `${this.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+
     const headers = {
       'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      ...(options.headers || {})
+      Accept: 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(options.headers || {}),
     };
-
-    const token = CoreAuth.getToken();
-    if (token && !headers['Authorization']) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
 
     const config = {
       ...options,
-      headers
+      credentials: 'include',
+      headers,
     };
 
     try {
       const response = await fetch(url, config);
       const data = await response.json().catch(() => null);
 
-      if (!response.ok) {
-        if (response.status === 401 && headers['Authorization'] && !endpoint.includes('/extensions/cams/login')) {
-          CoreAuth.clearToken();
-          CoreAuth.requireLogin();
+      if (response.status === 401 && !options._retried && !AUTH_EXEMPT_RE.test(endpoint)) {
+        const refreshed = await CoreAuth.refreshSession(this.baseUrl);
+        if (refreshed) {
+          return this.request(endpoint, { ...options, _retried: true });
         }
+        CoreAuth.clearSession();
+        CoreAuth.requireLogin();
+      }
+
+      if (!response.ok) {
         const error = new Error(data?.message || `HTTP ${response.status}: Yêu cầu thất bại.`);
         error.status = response.status;
         error.data = data;
@@ -71,4 +75,3 @@ class ApiClient {
 
 export const api = new ApiClient();
 export default api;
-

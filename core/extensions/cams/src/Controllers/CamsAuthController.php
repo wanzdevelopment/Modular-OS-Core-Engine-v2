@@ -2,6 +2,7 @@
 
 namespace Extensions\Cams\Controllers;
 
+use App\Http\Middleware\CamsAuthMiddleware;
 use App\Models\User;
 use App\Services\EventBusService;
 use App\Services\JwtTokenService;
@@ -9,10 +10,11 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * CamsAuthController: Centralized Identity Provider (CAMS) for Modular-OS v2.
+ * CamsAuthController: Centralized Identity Provider (CAMS) with HttpOnly cookies & rotating refresh tokens.
  */
 class CamsAuthController extends Controller
 {
@@ -20,6 +22,79 @@ class CamsAuthController extends Controller
         protected EventBusService $eventBus,
         protected JwtTokenService $jwt
     ) {
+    }
+
+    private function cookieSecure(Request $request): bool
+    {
+        $configured = config('modular.cookies.secure');
+        return is_bool($configured) ? $configured : $request->isSecure();
+    }
+
+    private function attachAuthCookies(
+        Response $response,
+        Request $request,
+        string $accessToken,
+        int $accessTtl,
+        string $refreshToken,
+        int $refreshTtl
+    ): Response {
+        $secure = $this->cookieSecure($request);
+        $accessName = (string) config('modular.cookies.access_name', 'mos_access_token');
+        $refreshName = (string) config('modular.cookies.refresh_name', 'mos_refresh_token');
+
+        $response->headers->setCookie(Cookie::create(
+            $accessName,
+            $accessToken,
+            time() + $accessTtl,
+            '/',
+            null,
+            $secure,
+            true,
+            false,
+            Cookie::SAMESITE_LAX
+        ));
+
+        $response->headers->setCookie(Cookie::create(
+            $refreshName,
+            $refreshToken,
+            time() + $refreshTtl,
+            '/api',
+            null,
+            $secure,
+            true,
+            false,
+            Cookie::SAMESITE_STRICT
+        ));
+
+        return $response;
+    }
+
+    private function clearAuthCookies(Response $response, Request $request): Response
+    {
+        $secure = $this->cookieSecure($request);
+        $accessName = (string) config('modular.cookies.access_name', 'mos_access_token');
+        $refreshName = (string) config('modular.cookies.refresh_name', 'mos_refresh_token');
+
+        $response->headers->setCookie(Cookie::create($accessName, '', time() - 3600, '/', null, $secure, true, false, Cookie::SAMESITE_LAX));
+        $response->headers->setCookie(Cookie::create($refreshName, '', time() - 3600, '/api', null, $secure, true, false, Cookie::SAMESITE_STRICT));
+
+        return $response;
+    }
+
+    private function formatUser(User $user, bool $includeStatus = false): array
+    {
+        $data = [
+            'id' => $user->id,
+            'uuid' => (string) $user->id,
+            'email' => $user->email,
+            'displayName' => $user->display_name,
+            'avatar' => $user->avatar,
+            'globalRole' => $user->global_role,
+        ];
+        if ($includeStatus) {
+            $data['status'] = $user->status;
+        }
+        return $data;
     }
 
     /**
@@ -41,7 +116,6 @@ class CamsAuthController extends Controller
         $superadminEmail = strtolower(trim((string) config('modular.cams.superadmin_email', 'admin@modular-os.internal')));
         $presetPassword = (string) config('modular.cams.superadmin_password', '');
 
-        // Super admin bootstrap is ONLY allowed when explicitly enabled AND a non-empty password is configured.
         $canBootstrap = $superadminEnabled
             && $presetPassword !== ''
             && $email === $superadminEmail
@@ -63,9 +137,7 @@ class CamsAuthController extends Controller
             ]);
         }
 
-        $isValid = $user && Hash::check($password, $user->password);
-
-        if (!$isValid) {
+        if (!$user || !Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Email hoặc mật khẩu không chính xác.',
@@ -82,22 +154,71 @@ class CamsAuthController extends Controller
         $user->last_login_at = now();
         $user->save();
 
-        $issued = $this->jwt->issue($user);
+        $access = $this->jwt->issue($user);
+        $refresh = $this->jwt->issueRefreshToken($user, null, $request->ip());
 
-        return response()->json([
+        $response = response()->json([
             'success' => true,
             'message' => 'Đăng nhập thành công qua CAMS.',
-            'token' => $issued['token'],
-            'expires_in' => $issued['expires_in'],
-            'user' => [
-                'id' => $user->id,
-                'uuid' => (string) $user->id,
-                'email' => $user->email,
-                'displayName' => $user->display_name,
-                'avatar' => $user->avatar,
-                'globalRole' => $user->global_role,
-            ],
+            'token' => $access['token'],
+            'expires_in' => $access['expires_in'],
+            'user' => $this->formatUser($user),
         ]);
+
+        return $this->attachAuthCookies(
+            $response,
+            $request,
+            $access['token'],
+            $access['expires_in'],
+            $refresh['token'],
+            $refresh['expires_in']
+        );
+    }
+
+    /**
+     * POST /api/extensions/cams/refresh
+     */
+    public function refresh(Request $request)
+    {
+        if (!CamsAuthMiddleware::passesCsrfCheck($request)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'CSRF_CHECK_FAILED',
+                'message' => 'CSRF validation failed.',
+            ], Response::HTTP_FORBIDDEN);
+        }
+
+        $refreshName = (string) config('modular.cookies.refresh_name', 'mos_refresh_token');
+        $refreshCookie = (string) $request->cookie($refreshName, '');
+        $rotated = $refreshCookie !== ''
+            ? $this->jwt->rotateRefreshToken($refreshCookie, $request->ip())
+            : null;
+
+        if (!$rotated) {
+            return $this->clearAuthCookies(
+                response()->json([
+                    'success' => false,
+                    'error_code' => 'INVALID_REFRESH_TOKEN',
+                    'message' => 'Refresh token is missing, expired, or revoked.',
+                ], Response::HTTP_UNAUTHORIZED),
+                $request
+            );
+        }
+
+        $response = response()->json([
+            'success' => true,
+            'expires_in' => $rotated['access']['expires_in'],
+            'user' => $this->formatUser($rotated['user']),
+        ]);
+
+        return $this->attachAuthCookies(
+            $response,
+            $request,
+            $rotated['access']['token'],
+            $rotated['access']['expires_in'],
+            $rotated['refresh']['token'],
+            $rotated['refresh']['expires_in']
+        );
     }
 
     /**
@@ -110,15 +231,7 @@ class CamsAuthController extends Controller
 
         return response()->json([
             'success' => true,
-            'user' => [
-                'id' => $user->id,
-                'uuid' => (string) $user->id,
-                'email' => $user->email,
-                'displayName' => $user->display_name,
-                'avatar' => $user->avatar,
-                'globalRole' => $user->global_role,
-                'status' => $user->status,
-            ],
+            'user' => $this->formatUser($user, true),
         ]);
     }
 
@@ -132,10 +245,19 @@ class CamsAuthController extends Controller
             $this->jwt->revoke($token);
         }
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Đăng xuất thành công. Token đã được thu hồi.',
-        ]);
+        $refreshName = (string) config('modular.cookies.refresh_name', 'mos_refresh_token');
+        $refreshCookie = (string) $request->cookie($refreshName, '');
+        if ($refreshCookie !== '') {
+            $this->jwt->revokeRefreshToken($refreshCookie);
+        }
+
+        return $this->clearAuthCookies(
+            response()->json([
+                'success' => true,
+                'message' => 'Đăng xuất thành công. Token đã được thu hồi.',
+            ]),
+            $request
+        );
     }
 
     /**
@@ -177,14 +299,7 @@ class CamsAuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Hồ sơ đã cập nhật và đồng bộ toàn hệ sinh thái.',
-            'user' => [
-                'id' => $user->id,
-                'uuid' => (string) $user->id,
-                'email' => $user->email,
-                'displayName' => $user->display_name,
-                'avatar' => $user->avatar,
-                'globalRole' => $user->global_role,
-            ],
+            'user' => $this->formatUser($user),
         ]);
     }
 }

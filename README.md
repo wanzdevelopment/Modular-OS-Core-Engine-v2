@@ -26,7 +26,7 @@ Nginx Gateway (:80) — gzip, CSP, edge rate limits, zero hardcoded module route
    - Modules never call each other's APIs directly. M2M events enter `POST /api/core/event-bus/publish`, fan out via Redis Pub/Sub, and stream from `core/realtime-gateway` using a persistent pipelined RESP2 command client (`MAX_CLIENTS` guarded).
    - Logging out revokes the JWT `jti` immediately and pushes `session_revoked` to active SSE connections; `CoreBridge` disconnects cleanly without reconnect loops.
 3. **Zero-Trust Security & ACLs**
-   - **Browser ↔ Core:** HS256 JWTs with `jti` revocation, `401` auto-logout, and **single-use SSE tickets** (`POST /api/core/events/ticket`, TTL 30s, consumed with Redis `GETDEL`) so JWTs never appear in URLs or logs.
+   - **Browser ↔ Core:** Short-lived HS256 access JWTs (15 min) and hashed rotating refresh tokens (7 days) stored strictly in `HttpOnly` cookies (`SameSite=Lax` / `SameSite=Strict`, CSRF `X-Requested-With`/`Origin` checks, reuse detection revoking the full token family + user sessions). No JWTs are stored in `localStorage`. SSE uses **single-use tickets** (`POST /api/core/events/ticket`, TTL 30s, consumed with Redis `GETDEL`).
    - **Module BFF ↔ Core:** `GatekeeperMiddleware` enforces `X-Module-ID`, fresh `X-Timestamp`, unique `X-Nonce` (cached post-signature), and canonical `HMAC-SHA256(METHOD\nPATH\nTIMESTAMP\nNONCE\nBODY)`. `EventBusController` blocks reserved core prefixes (`MODULE_`, `EXTENSION_`, `USER_`, `CORE_`, `SYSTEM_`) and enforces per-module `allowed_events` and `allowed_scopes`.
    - **Host Hardening:** MySQL (`3307`), Redis (`6379`), and Kernel (`8000`) bind to `127.0.0.1` only. Nginx enforces CSP, `nosniff`, and login/API rate limiting.
 4. **Website Engine & Control Plane**

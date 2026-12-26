@@ -7,7 +7,7 @@ const BASE_RETRY_DELAY_MS = 2000;
 const MAX_RETRY_DELAY_MS = 30000;
 
 /**
- * CoreBridge (browser-only): SSE consumer using single-use tickets and deduplicated local/iframe relay.
+ * CoreBridge (browser-only): SSE consumer using HttpOnly cookie-backed single-use tickets.
  * Server-to-Core HMAC publishing lives in '@modular-os/bridge/server'.
  */
 export class CoreBridge {
@@ -16,7 +16,7 @@ export class CoreBridge {
     private static isInitialized = false;
     private static eventSource: EventSource | null = null;
     private static activeGatewayUrl = '/api/core';
-    private static activeToken: string | null = null;
+    private static activeUserId: string | number | null = null;
     private static authChangeHandler: (() => void) | null = null;
     private static reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private static retryDelayMs = BASE_RETRY_DELAY_MS;
@@ -41,10 +41,10 @@ export class CoreBridge {
 
         if (!this.authChangeHandler) {
             this.authChangeHandler = () => {
-                const nextToken = CoreAuth.getToken();
-                if (nextToken !== this.activeToken) {
+                const nextUserId = CoreAuth.getUser()?.id ?? null;
+                if (nextUserId !== this.activeUserId) {
                     this.disconnectEventStream();
-                    if (nextToken) {
+                    if (nextUserId !== null) {
                         void this.openStream();
                     }
                 }
@@ -52,13 +52,13 @@ export class CoreBridge {
             window.addEventListener('MODULAR_OS_AUTH_CHANGED', this.authChangeHandler);
         }
 
-        const token = CoreAuth.getToken();
-        if (!token) {
+        const userId = CoreAuth.getUser()?.id ?? null;
+        if (userId === null) {
             this.disconnectEventStream();
             return;
         }
 
-        if (this.eventSource && this.eventSource.readyState !== EventSource.CLOSED && this.activeToken === token) {
+        if (this.eventSource && this.eventSource.readyState !== EventSource.CLOSED && this.activeUserId === userId) {
             return;
         }
 
@@ -67,40 +67,53 @@ export class CoreBridge {
     }
 
     private static scheduleReconnect(seq: number): void {
-        if (this.reconnectTimer || seq !== this.connectSeq || !CoreAuth.getToken()) return;
+        if (this.reconnectTimer || seq !== this.connectSeq || !CoreAuth.getUser()) return;
         const delay = this.retryDelayMs;
         this.retryDelayMs = Math.min(this.retryDelayMs * 2, MAX_RETRY_DELAY_MS);
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
-            if (seq === this.connectSeq && CoreAuth.getToken()) {
+            if (seq === this.connectSeq && CoreAuth.getUser()) {
                 void this.openStream();
             }
         }, delay);
     }
 
+    private static async requestTicket(): Promise<Response> {
+        return fetch(`${this.activeGatewayUrl}/events/ticket`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        });
+    }
+
     private static async openStream(): Promise<void> {
-        const token = CoreAuth.getToken();
-        if (!token) return;
+        const userId = CoreAuth.getUser()?.id ?? null;
+        if (userId === null) return;
 
         const seq = ++this.connectSeq;
-        this.activeToken = token;
+        this.activeUserId = userId;
 
         let ticket: string;
         try {
-            const res = await fetch(`${this.activeGatewayUrl}/events/ticket`, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${token}`,
-                    Accept: 'application/json',
-                },
-            });
+            let res = await this.requestTicket();
 
-            if (seq !== this.connectSeq || CoreAuth.getToken() !== token) return;
+            if (seq !== this.connectSeq) return;
 
             if (res.status === 401) {
-                this.disconnectEventStream();
-                CoreAuth.clearToken();
-                return;
+                const refreshed = await CoreAuth.refreshSession(this.activeGatewayUrl);
+                if (!refreshed || seq !== this.connectSeq) {
+                    this.disconnectEventStream();
+                    return;
+                }
+                res = await this.requestTicket();
+                if (res.status === 401) {
+                    this.disconnectEventStream();
+                    CoreAuth.clearSession();
+                    return;
+                }
             }
 
             if (!res.ok) {
@@ -115,13 +128,13 @@ export class CoreBridge {
             }
             ticket = data.ticket;
         } catch {
-            if (seq === this.connectSeq && CoreAuth.getToken() === token) {
+            if (seq === this.connectSeq && CoreAuth.getUser()) {
                 this.scheduleReconnect(seq);
             }
             return;
         }
 
-        if (seq !== this.connectSeq || CoreAuth.getToken() !== token) return;
+        if (seq !== this.connectSeq || !CoreAuth.getUser()) return;
 
         const streamEndpoint = `${this.activeGatewayUrl}/events/stream?ticket=${encodeURIComponent(ticket)}`;
 
@@ -135,7 +148,7 @@ export class CoreBridge {
 
             source.addEventListener('session_revoked', () => {
                 this.disconnectEventStream();
-                CoreAuth.clearToken();
+                CoreAuth.clearSession();
             });
 
             source.addEventListener('MODULAR_OS_EVENT', (e: MessageEvent) => {
@@ -154,7 +167,6 @@ export class CoreBridge {
                     if (scope === 'public' && typeof document !== 'undefined') {
                         document.querySelectorAll('iframe').forEach((iframe: HTMLIFrameElement) => {
                             try {
-                                // Opaque sandboxed iframes require '*' targetOrigin; listeners verify event.source === window.parent.
                                 iframe.contentWindow?.postMessage(
                                     { type: 'MODULAR_OS_EVENT', id, eventName, payload },
                                     '*'
@@ -175,7 +187,7 @@ export class CoreBridge {
                 if (this.eventSource === source) {
                     this.eventSource = null;
                 }
-                if (seq === this.connectSeq && CoreAuth.getToken()) {
+                if (seq === this.connectSeq && CoreAuth.getUser()) {
                     this.scheduleReconnect(seq);
                 }
             };
@@ -195,7 +207,7 @@ export class CoreBridge {
             this.eventSource.close();
             this.eventSource = null;
         }
-        this.activeToken = null;
+        this.activeUserId = null;
     }
 
     private static initBrowserListener(): void {

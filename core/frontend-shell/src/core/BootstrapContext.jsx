@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { CoreBridge } from '@modular-os/bridge';
+import { CoreAuth, CoreBridge } from '@modular-os/bridge';
 import { api } from '../api/apiClient';
 
 const DEFAULT_SITE = {
@@ -61,7 +61,7 @@ export function BootstrapProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    refresh();
+    Promise.all([CoreAuth.syncSession('/api/core'), refresh()]);
     const unsubs = REFRESH_EVENTS.map((name) => CoreBridge.on(name, refresh));
     return () => unsubs.forEach((fn) => fn());
   }, [refresh]);

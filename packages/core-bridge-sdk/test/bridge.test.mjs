@@ -62,10 +62,15 @@ test('publishEvent sends all zero-trust headers and throws on HTTP error', async
   );
 });
 
-test('CoreAuth.getUser rejects expired JWT and decodes valid JWT', () => {
-  const store = new Map();
+test('CoreAuth keeps user in memory, purges legacy localStorage tokens, and deduplicates refresh', async () => {
+  const store = new Map([
+    ['modular_os_cams_token', 'legacy-jwt'],
+    ['modular_os_cams_user', '{}'],
+  ]);
   const prevWindow = globalThis.window;
   const prevStorage = globalThis.localStorage;
+  const prevFetch = globalThis.fetch;
+
   globalThis.localStorage = {
     getItem: (k) => store.get(k) ?? null,
     setItem: (k, v) => store.set(k, v),
@@ -76,30 +81,42 @@ test('CoreAuth.getUser rejects expired JWT and decodes valid JWT', () => {
     dispatchEvent: () => true,
   };
 
-  try {
-    const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
-    const expired = `${b64({ alg: 'HS256' })}.${b64({ sub: '1', email: 'a@b.c', display_name: 'A', exp: 1 })}.sig`;
-    store.set('modular_os_cams_token', expired);
-    assert.equal(CoreAuth.getUser(), null);
-    assert.equal(store.has('modular_os_cams_token'), false);
+  let fetchCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    fetchCalls++;
+    assert.equal(url, '/api/core/extensions/cams/refresh');
+    assert.equal(init.credentials, 'include');
+    assert.equal(init.headers['X-Requested-With'], 'XMLHttpRequest');
+    await new Promise((r) => setTimeout(r, 15));
+    return new Response(
+      JSON.stringify({
+        success: true,
+        user: { id: 42, email: 'admin@example.com', displayName: 'Admin', globalRole: 'super_admin' },
+      }),
+      { status: 200 }
+    );
+  };
 
-    const valid = `${b64({ alg: 'HS256' })}.${b64({
-      sub: '42',
-      email: 'admin@example.com',
-      display_name: 'Admin',
-      global_role: 'super_admin',
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    })}.sig`;
-    store.set('modular_os_cams_token', valid);
-    assert.deepEqual(CoreAuth.getUser(), {
-      id: '42',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      avatar: undefined,
-      globalRole: 'super_admin',
-    });
+  try {
+    CoreAuth.setUser({ id: 1, email: 'u@e.c', displayName: 'U', globalRole: 'user' });
+    assert.equal(store.has('modular_os_cams_token'), false);
+    assert.equal(store.has('modular_os_cams_user'), false);
+    assert.equal(CoreAuth.getToken(), null);
+
+    const [r1, r2] = await Promise.all([
+      CoreAuth.refreshSession('/api/core'),
+      CoreAuth.refreshSession('/api/core'),
+    ]);
+    assert.equal(fetchCalls, 1, 'concurrent refreshes must share a single in-flight request');
+    assert.equal(r1?.id, 42);
+    assert.equal(r2?.id, 42);
+    assert.equal(CoreAuth.getUser()?.globalRole, 'super_admin');
+
+    CoreAuth.clearSession();
+    assert.equal(CoreAuth.getUser(), null);
   } finally {
     globalThis.window = prevWindow;
     globalThis.localStorage = prevStorage;
+    globalThis.fetch = prevFetch;
   }
 });

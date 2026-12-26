@@ -3,6 +3,19 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 const REVOKED_PREFIX = 'cams:revoked:';
 const USER_REVOKED_PREFIX = 'cams:revoked_before:';
 
+export function parseCookie(cookieHeader, name) {
+  if (!cookieHeader || !name) return '';
+  for (const part of String(cookieHeader).split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const key = part.slice(0, eq).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    }
+  }
+  return '';
+}
+
 /**
  * Verify an HS256 JWT without external dependencies.
  */
@@ -46,9 +59,15 @@ export async function isTokenRevoked(redisCmd, user) {
   if (userId !== undefined && userId !== null && userId !== '') {
     const revokedBefore = await redisCmd.send(['GET', `${USER_REVOKED_PREFIX}${userId}`]);
     if (revokedBefore !== null && revokedBefore !== undefined) {
-      const cutoff = Number.parseInt(String(revokedBefore), 10);
-      if (Number.isFinite(cutoff) && Number(user.iat || 0) <= cutoff) {
-        return true;
+      const rawCutoff = Number.parseInt(String(revokedBefore), 10);
+      if (Number.isFinite(rawCutoff)) {
+        const cutoffMs = rawCutoff < 1_000_000_000_000 ? rawCutoff * 1000 : rawCutoff;
+        const tokenMs = user.iat_ms !== undefined
+          ? Number(user.iat_ms)
+          : Number(user.iat || 0) * 1000;
+        if (tokenMs <= cutoffMs) {
+          return true;
+        }
       }
     }
   }

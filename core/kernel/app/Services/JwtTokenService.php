@@ -2,18 +2,21 @@
 
 namespace App\Services;
 
+use App\Models\RefreshToken;
 use App\Models\User;
 use Firebase\JWT\ExpiredException;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 use RuntimeException;
 use UnexpectedValueException;
 
 /**
- * JwtTokenService: Centralized JWT issuance, verification, and jti/user-level revocation for CAMS.
+ * JwtTokenService: Centralized JWT issuance, rotating refresh tokens, and jti/user-level revocation.
  */
 class JwtTokenService
 {
@@ -52,21 +55,25 @@ class JwtTokenService
     }
 
     /**
-     * Issue a signed HS256 JWT containing a unique jti for revocation support.
+     * Issue a signed HS256 access JWT containing a unique jti for revocation support.
      *
      * @return array{token: string, expires_in: int, jti: string}
      */
     public function issue(User $user): array
     {
-        $ttl = (int) config('modular.jwt.ttl_seconds', 28800);
+        $ttl = (int) config('modular.jwt.ttl_seconds', 900);
         $issuer = (string) config('modular.jwt.issuer', 'modular-os-kernel');
         $algo = (string) config('modular.jwt.algo', 'HS256');
-        $now = now()->timestamp;
+        $nowMs = (int) floor(microtime(true) * 1000);
+        $now = intdiv($nowMs, 1000);
 
-        // Ensure freshly issued tokens after an unban/password-reset in the same second stay valid.
+        // Keep iat strictly <= real clock; advance only millisecond iat_ms if revoked in the same ms.
         $revokedBefore = $this->getUserRevokedBefore($user->id);
-        if ($revokedBefore !== null && $now <= $revokedBefore) {
-            $now = $revokedBefore + 1;
+        if ($revokedBefore !== null) {
+            $cutoffMs = $revokedBefore < 1_000_000_000_000 ? ($revokedBefore * 1000) : $revokedBefore;
+            if ($nowMs <= $cutoffMs) {
+                $nowMs = $cutoffMs + 1;
+            }
         }
 
         $jti = (string) Str::uuid();
@@ -83,6 +90,7 @@ class JwtTokenService
             'role' => $user->global_role,
             'global_role' => $user->global_role,
             'iat' => $now,
+            'iat_ms' => $nowMs,
             'exp' => $now + $ttl,
         ];
 
@@ -91,6 +99,110 @@ class JwtTokenService
             'expires_in' => $ttl,
             'jti' => $jti,
         ];
+    }
+
+    /**
+     * Issue a hashed rotating refresh token belonging to a token family.
+     *
+     * @return array{token: string, expires_in: int, family_id: string}
+     */
+    public function issueRefreshToken(User $user, ?string $familyId = null, ?string $ip = null): array
+    {
+        $ttl = max(60, (int) config('modular.jwt.refresh_ttl_seconds', 604800));
+        $family = $familyId ?: (string) Str::uuid();
+        $plain = 'mosr_' . bin2hex(random_bytes(32));
+
+        RefreshToken::create([
+            'user_id' => $user->id,
+            'family_id' => $family,
+            'token_hash' => hash('sha256', $plain),
+            'expires_at' => now()->addSeconds($ttl),
+            'ip_address' => $ip,
+            'created_at' => now(),
+        ]);
+
+        return [
+            'token' => $plain,
+            'expires_in' => $ttl,
+            'family_id' => $family,
+        ];
+    }
+
+    /**
+     * Rotate a refresh token with reuse detection: replaying a rotated/revoked token revokes the family & user sessions.
+     *
+     * @return array{user: User, access: array{token: string, expires_in: int, jti: string}, refresh: array{token: string, expires_in: int, family_id: string}}|null
+     */
+    public function rotateRefreshToken(string $plainToken, ?string $ip = null): ?array
+    {
+        if ($plainToken === '') {
+            return null;
+        }
+
+        $record = RefreshToken::where('token_hash', hash('sha256', $plainToken))->first();
+        if (!$record) {
+            return null;
+        }
+
+        if ($record->rotated_at !== null || $record->revoked_at !== null) {
+            RefreshToken::where('family_id', $record->family_id)
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+            $this->revokeAllForUser($record->user_id);
+            Log::warning('CAMS Security Alert: Refresh token reuse detected; revoked family and active sessions.', [
+                'user_id' => $record->user_id,
+                'family_id' => $record->family_id,
+                'ip' => $ip,
+            ]);
+            return null;
+        }
+
+        if ($record->expires_at->isPast()) {
+            $record->revoked_at = now();
+            $record->save();
+            return null;
+        }
+
+        $user = User::where('id', $record->user_id)->where('status', 'active')->first();
+        if (!$user) {
+            RefreshToken::where('family_id', $record->family_id)
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+            return null;
+        }
+
+        return DB::transaction(function () use ($record, $user, $ip): array {
+            $record->rotated_at = now();
+            $record->save();
+
+            $newRefresh = $this->issueRefreshToken($user, $record->family_id, $ip);
+            $newAccess = $this->issue($user);
+
+            return [
+                'user' => $user,
+                'access' => $newAccess,
+                'refresh' => $newRefresh,
+            ];
+        });
+    }
+
+    /**
+     * Revoke an entire refresh token family (used on logout).
+     */
+    public function revokeRefreshToken(string $plainToken): void
+    {
+        if ($plainToken === '') {
+            return;
+        }
+
+        $record = RefreshToken::where('token_hash', hash('sha256', $plainToken))->first();
+        if (!$record) {
+            return;
+        }
+
+        RefreshToken::where('family_id', $record->family_id)
+            ->whereNull('revoked_at')
+            ->update(['revoked_at' => now()]);
     }
 
     /**
@@ -114,8 +226,12 @@ class JwtTokenService
         $userId = $decoded->sub ?? $decoded->user_id ?? null;
         if ($userId !== null) {
             $revokedBefore = $this->getUserRevokedBefore($userId);
-            if ($revokedBefore !== null && (int) ($decoded->iat ?? 0) <= $revokedBefore) {
-                throw new UnexpectedValueException('User session has been revoked.');
+            if ($revokedBefore !== null) {
+                $cutoffMs = $revokedBefore < 1_000_000_000_000 ? ($revokedBefore * 1000) : $revokedBefore;
+                $tokenMs = isset($decoded->iat_ms) ? (int) $decoded->iat_ms : ((int) ($decoded->iat ?? 0) * 1000);
+                if ($tokenMs <= $cutoffMs) {
+                    throw new UnexpectedValueException('User session has been revoked.');
+                }
             }
         }
 
@@ -157,15 +273,23 @@ class JwtTokenService
     }
 
     /**
-     * Immediately invalidate all JWTs and active SSE streams belonging to a user.
+     * Immediately invalidate all JWTs, refresh tokens, and active SSE streams belonging to a user.
      */
     public function revokeAllForUser(int|string $userId): void
     {
-        $revokedBefore = now()->timestamp;
-        $ttl = max(60, (int) config('modular.jwt.ttl_seconds', 28800));
+        $revokedBefore = (int) floor(microtime(true) * 1000);
+        $ttl = max(60, (int) config('modular.jwt.ttl_seconds', 900));
         $key = self::USER_REVOKED_PREFIX . $userId;
 
         Cache::put($key, $revokedBefore, $ttl);
+
+        try {
+            RefreshToken::where('user_id', $userId)
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+        } catch (\Throwable) {
+            // Keep revocation functional even if refresh_tokens table is not migrated yet.
+        }
 
         try {
             Redis::setex($key, $ttl, (string) $revokedBefore);

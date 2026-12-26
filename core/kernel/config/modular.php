@@ -3,9 +3,18 @@
 return [
     'jwt' => [
         'secret' => env('JWT_SECRET'),
-        'ttl_seconds' => (int) env('JWT_TTL_SECONDS', 28800),
+        'ttl_seconds' => (int) env('JWT_TTL_SECONDS', 900),
+        'refresh_ttl_seconds' => (int) env('REFRESH_TTL_SECONDS', 604800),
         'issuer' => env('JWT_ISSUER', 'modular-os-kernel'),
         'algo' => 'HS256',
+    ],
+
+    'cookies' => [
+        'access_name' => 'mos_access_token',
+        'refresh_name' => 'mos_refresh_token',
+        'secure' => (env('COOKIE_SECURE') === null || env('COOKIE_SECURE') === '')
+            ? null
+            : filter_var(env('COOKIE_SECURE'), FILTER_VALIDATE_BOOLEAN),
     ],
 
     'gatekeeper' => [
