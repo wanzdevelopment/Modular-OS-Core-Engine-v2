@@ -100,7 +100,7 @@ docker/
    ```bash
    npm run create:module -- my-module --with-bff --port 4102
    ```
-2. Mount its static directory in `docker-compose.yml` under `/usr/share/nginx/html/modules/my-module:ro` (and add the `my-module-api` service if `--with-bff` — **no Nginx edit required**).
+2. Run `npm run build:modules` to stage its static bundle into `dist/modules/my-module` (**zero Nginx or `docker-compose.yml` edits needed**; add the `my-module-api` service only if `--with-bff`).
 3. In **Control Plane → Modules → Import Manifest**, upload `modules/my-module/manifest.json` and save the one-time `issued_secret` in your module backend's `MODULE_SECRET` env var.
 4. Publish events from the module backend via `@modular-os/bridge/server`:
    ```js

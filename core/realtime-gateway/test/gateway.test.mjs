@@ -5,7 +5,7 @@ import net from 'node:net';
 import { createHmac } from 'node:crypto';
 import { encodeRespCommand, parseRespFrame, RedisCommandClient, redisExists } from '../src/resp.mjs';
 import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from '../src/auth.mjs';
-import { parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
+import { checkModuleAssetAccess, parseModuleAssetId, parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
 
@@ -373,5 +373,57 @@ test('proxyModuleRequest enforces requires_auth, blocks revoked tokens, and stri
   } finally {
     proxyServer.close();
     upstream.close();
+  }
+});
+
+test('parseModuleAssetId and checkModuleAssetAccess enforce fail-closed static gate', async () => {
+  assert.equal(parseModuleAssetId('/modules/starter-emitter/index.html?v=1'), 'starter-emitter');
+  assert.equal(parseModuleAssetId('/modules/notes'), 'notes');
+  assert.equal(parseModuleAssetId('/modules/../secret'), null);
+  assert.equal(parseModuleAssetId('/other/path'), null);
+
+  const accessMap = new Map([
+    ['module:access:pub-mod', JSON.stringify({ active: true, requires_auth: false })],
+    ['module:access:off-mod', JSON.stringify({ active: false, requires_auth: false })],
+    ['module:access:priv-mod', JSON.stringify({ active: true, requires_auth: true })],
+  ]);
+  const mockRedis = {
+    async send([cmd, key]) {
+      if (cmd === 'GET' && key === 'cams:revoked_before:9') return '2000';
+      if (cmd === 'GET') return accessMap.get(key) ?? null;
+      return cmd === 'EXISTS' ? 0 : null;
+    },
+  };
+
+  const authServer = http.createServer(async (req, res) => {
+    await checkModuleAssetAccess(req, res, {
+      redisCmd: mockRedis,
+      jwtSecret: SECRET,
+      jwtIssuer: 'modular-os-kernel',
+    });
+  });
+  await new Promise((resolve) => authServer.listen(0, '127.0.0.1', resolve));
+  const port = authServer.address().port;
+  const future = Math.floor(Date.now() / 1000) + 600;
+  const check = (uri, headers = {}) =>
+    fetch(`http://127.0.0.1:${port}/internal/module-access`, {
+      headers: { 'X-Original-URI': uri, ...headers },
+    });
+
+  try {
+    assert.equal((await check('/modules/pub-mod/index.html')).status, 200);
+    assert.equal((await check('/modules/off-mod/index.html')).status, 403);
+    assert.equal((await check('/modules/unknown/index.html')).status, 403);
+    assert.equal((await check('/modules/../etc/passwd')).status, 403);
+    assert.equal((await check('/modules/priv-mod/index.html')).status, 401);
+
+    const revokedTok = makeToken({ sub: '9', iss: 'modular-os-kernel', iat: 1999, exp: future });
+    assert.equal((await check('/modules/priv-mod/index.html', { Authorization: `Bearer ${revokedTok}` })).status, 401);
+
+    const validTok = makeToken({ sub: '9', iss: 'modular-os-kernel', iat: 2001, exp: future });
+    assert.equal((await check('/modules/priv-mod/index.html', { Authorization: `Bearer ${validTok}` })).status, 200);
+    assert.equal((await check('/modules/priv-mod/index.html', { Cookie: `mos_access_token=${encodeURIComponent(validTok)}` })).status, 200);
+  } finally {
+    authServer.close();
   }
 });

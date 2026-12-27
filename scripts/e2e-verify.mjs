@@ -172,6 +172,43 @@ async function run() {
   const adminHealthJson = await adminHealth.json();
   assert.equal(adminHealthJson?.checks?.database, 'connected', 'Admin health must include database check');
 
+  // 3b-ii. Live Nginx static asset auth_request gate (fail-closed)
+  const pubAsset = await fetch(`${BASE_URL}/modules/starter-emitter/index.html`);
+  assert.equal(pubAsset.status, 200, 'Public module static asset must return 200');
+  const unknownAsset = await fetch(`${BASE_URL}/modules/non-existent/index.html`);
+  assert.equal(unknownAsset.status, 403, 'Unregistered module static asset must fail closed with 403');
+
+  const privGateId = 'e2e-priv-gate';
+  const createPrivRes = await fetch(`${BASE_URL}/api/core/admin/modules`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      module_id: privGateId,
+      name: 'E2E Private Gate',
+      frontend_type: 'iframe',
+      remote_entry_url: `/modules/${privGateId}/index.html`,
+      requires_auth: true,
+      is_active: true,
+    }),
+  });
+  assert.equal(createPrivRes.status, 201, `Creating ${privGateId} must succeed (got ${createPrivRes.status})`);
+  const privDbId = (await createPrivRes.json())?.module?.id;
+  try {
+    const privUnauthAsset = await fetch(`${BASE_URL}/modules/${privGateId}/index.html`);
+    assert.equal(privUnauthAsset.status, 401, 'Private module static asset without auth must return 401');
+    const privAuthAsset = await fetch(`${BASE_URL}/modules/${privGateId}/index.html`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(privAuthAsset.status, 404, 'Private module static asset with valid auth must pass gate (404 from try_files)');
+  } finally {
+    if (privDbId) {
+      await fetch(`${BASE_URL}/api/core/admin/modules/${privDbId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      });
+    }
+  }
+
   // 3c. Website Engine checks (bootstrap site config, users RBAC, site settings, per-user notifications)
   const bootstrapData = await (await fetch(`${BASE_URL}/api/core/bootstrap`)).json();
   assert.ok(bootstrapData?.site?.site_name, 'bootstrap must include site.site_name');

@@ -13,6 +13,7 @@ class ModuleRegistry extends Model
     use HasFactory;
 
     public const BACKEND_REDIS_PREFIX = 'module:backend:';
+    public const ACCESS_REDIS_PREFIX = 'module:access:';
 
     protected $table = 'modules_registry';
 
@@ -59,6 +60,7 @@ class ModuleRegistry extends Model
         static::deleted(static function (self $module): void {
             try {
                 Redis::del(self::BACKEND_REDIS_PREFIX . $module->module_id);
+                Redis::del(self::ACCESS_REDIS_PREFIX . $module->module_id);
             } catch (\Throwable $e) {
                 Log::warning('Redis backend route delete failed: ' . $e->getMessage());
             }
@@ -66,22 +68,34 @@ class ModuleRegistry extends Model
     }
 
     /**
-     * Mirror active module backend_url into Redis so realtime-gateway can proxy /api/modules/<id>/* dynamically.
+     * Mirror active module backend_url and access flags into Redis for realtime-gateway & Nginx auth_request.
      */
     public static function syncBackendRoute(self $module): void
     {
         try {
-            $key = self::BACKEND_REDIS_PREFIX . $module->module_id;
+            $backendKey = self::BACKEND_REDIS_PREFIX . $module->module_id;
             if ($module->is_active && !empty($module->backend_url)) {
-                Redis::set($key, json_encode([
+                Redis::set($backendKey, json_encode([
                     'url' => rtrim((string) $module->backend_url, '/'),
                     'requires_auth' => (bool) $module->requires_auth,
                 ]));
             } else {
-                Redis::del($key);
+                Redis::del($backendKey);
             }
+
+            Redis::set(self::ACCESS_REDIS_PREFIX . $module->module_id, json_encode([
+                'active' => (bool) $module->is_active,
+                'requires_auth' => (bool) $module->requires_auth,
+            ]));
         } catch (\Throwable $e) {
             Log::warning('Redis backend route sync failed: ' . $e->getMessage());
+        }
+    }
+
+    public static function syncAllRoutes(): void
+    {
+        foreach (static::all() as $module) {
+            static::syncBackendRoute($module);
         }
     }
 

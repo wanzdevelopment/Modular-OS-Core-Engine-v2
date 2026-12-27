@@ -75,5 +75,7 @@ class DatabaseSeeder extends Seeder
             ['identifier' => 'notification-center'],
             ['name' => 'Notification Center', 'slot' => 'header-right', 'is_active' => true]
         );
+
+        ModuleRegistry::syncAllRoutes();
     }
 }

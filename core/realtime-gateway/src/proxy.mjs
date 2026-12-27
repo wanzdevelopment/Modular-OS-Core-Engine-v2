@@ -3,7 +3,9 @@ import https from 'node:https';
 import { isTokenRevoked, parseCookie, verifyJwt } from './auth.mjs';
 
 const MODULE_PROXY_RE = /^\/api\/modules\/([a-z0-9][a-z0-9\-_]*)(\/.*)?$/;
+const MODULE_ASSET_RE = /^\/modules\/([a-z0-9][a-z0-9\-_]*)(?:\/|$)/;
 const BACKEND_REDIS_PREFIX = 'module:backend:';
+const ACCESS_REDIS_PREFIX = 'module:access:';
 const HOP_BY_HOP_HEADERS = new Set([
   'host',
   'connection',
@@ -24,6 +26,88 @@ export function parseModuleProxyPath(pathname) {
     moduleId: match[1],
     targetPath: match[2] || '/',
   };
+}
+
+export function parseModuleAssetId(rawUri) {
+  const pathname = String(rawUri || '').split('?', 1)[0];
+  const match = MODULE_ASSET_RE.exec(pathname);
+  return match ? match[1] : null;
+}
+
+// shortcut: sandboxed iframes have opaque origin and omit SameSite cookies; requires_auth static bundles work for web-component/federation or direct loads, while iframe auth stays on BFF /api/modules/<id>/*
+export async function checkModuleAssetAccess(
+  req,
+  res,
+  { redisCmd, jwtSecret = '', jwtIssuer = 'modular-os-kernel' }
+) {
+  const moduleId = parseModuleAssetId(req.headers['x-original-uri']);
+  if (!moduleId) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
+
+  let rawEntry;
+  try {
+    rawEntry = await redisCmd.send(['GET', `${ACCESS_REDIS_PREFIX}${moduleId}`]);
+  } catch (err) {
+    console.error('[realtime-gateway] Module access lookup failed:', err.message);
+    res.writeHead(503);
+    res.end();
+    return;
+  }
+
+  let entry = null;
+  if (typeof rawEntry === 'string' && rawEntry.startsWith('{')) {
+    try {
+      entry = JSON.parse(rawEntry);
+    } catch {
+      entry = null;
+    }
+  }
+
+  if (!entry || !entry.active) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
+
+  if (!entry.requires_auth) {
+    res.writeHead(200);
+    res.end();
+    return;
+  }
+
+  let rawToken = '';
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    rawToken = auth.slice(7).trim();
+  } else {
+    rawToken = parseCookie(req.headers.cookie, 'mos_access_token');
+  }
+
+  const user = rawToken ? verifyJwt(rawToken, jwtSecret, jwtIssuer) : null;
+  if (!user) {
+    res.writeHead(401);
+    res.end();
+    return;
+  }
+
+  try {
+    if (await isTokenRevoked(redisCmd, user)) {
+      res.writeHead(401);
+      res.end();
+      return;
+    }
+  } catch (err) {
+    console.error('[realtime-gateway] Module access revocation check failed:', err.message);
+    res.writeHead(503);
+    res.end();
+    return;
+  }
+
+  res.writeHead(200);
+  res.end();
 }
 
 function sendJson(res, status, body) {

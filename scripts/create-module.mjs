@@ -251,7 +251,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     console.log(`Scaffolded module [${manifest.module_id}] at ${targetDir}`);
     console.log(`Files: ${files.join(', ')}`);
     console.log('Next steps:');
-    console.log(`  1. Mount ./modules/${manifest.module_id}/public:/usr/share/nginx/html/modules/${manifest.module_id}:ro in docker-compose.yml (no Nginx edit needed).`);
+    console.log(`  1. Run "npm run build:modules" to stage into dist/modules/${manifest.module_id} (zero Nginx or docker-compose.yml edits needed).`);
     if (options.withBff) {
       console.log(`  2. Add service ${manifest.module_id}-api (port ${options.port}) with MODULE_SECRET in docker-compose.yml.`);
     }

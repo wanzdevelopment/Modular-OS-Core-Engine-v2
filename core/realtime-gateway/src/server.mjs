@@ -2,7 +2,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { encodeRespCommand, parseRespFrame, RedisCommandClient } from './resp.mjs';
 import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from './auth.mjs';
-import { parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
+import { checkModuleAssetAccess, parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
 const REDIS_HOST = process.env.REDIS_HOST || 'redis-broker';
@@ -186,6 +186,11 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && urlObj.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ status: 'ok', redisConnected, clients: clients.size, maxClients: MAX_CLIENTS }));
+    return;
+  }
+
+  if (req.method === 'GET' && urlObj.pathname === '/internal/module-access') {
+    await checkModuleAssetAccess(req, res, { redisCmd, jwtSecret: JWT_SECRET, jwtIssuer: JWT_ISSUER });
     return;
   }
 

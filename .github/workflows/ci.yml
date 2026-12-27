@@ -94,6 +94,13 @@ jobs:
           CAMS_SUPERADMIN_PASSWORD: ci_admin_password_strong_2026
         run: node scripts/e2e-verify.mjs
 
+      - name: Browser UI Gate & Auth Persistence E2E
+        env:
+          BASE_URL: http://localhost
+          CAMS_SUPERADMIN_EMAIL: admin@modular-os.internal
+          CAMS_SUPERADMIN_PASSWORD: ci_admin_password_strong_2026
+        run: node scripts/browser-e2e.mjs
+
       - name: Diagnostics on Failure
         if: failure()
         run: docker compose logs --tail=100

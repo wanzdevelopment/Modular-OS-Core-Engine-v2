@@ -12,8 +12,7 @@ services:
     volumes:
       - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./core/frontend-shell/dist:/usr/share/nginx/html/shell:ro
-      - ./modules/starter-emitter/frontend/dist:/usr/share/nginx/html/modules/starter-emitter:ro
-      - ./modules/starter-listener/public:/usr/share/nginx/html/modules/starter-listener:ro
+      - ./dist/modules:/usr/share/nginx/html/modules:ro
     depends_on:
       - laravel-core
       - realtime-gateway
