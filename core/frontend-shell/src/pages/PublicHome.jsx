@@ -37,22 +37,17 @@ export function PublicHome() {
         </p>
 
         {isSuperAdmin && (
-          <p style={{ margin: '0 0 16px', fontSize: '12px', color: 'var(--text-2)', lineHeight: 1.5 }}>
-            Chưa có module nào được chọn làm trang chủ (Default Home).
-          </p>
+          <>
+            <p style={{ margin: '0 0 16px', fontSize: '12px', color: 'var(--text-2)', lineHeight: 1.5 }}>
+              Chưa có module nào được chọn làm trang chủ (Default Home).
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Link to="/admin/registry" className="mos-btn mos-btn-primary mos-btn-sm">
+                Control Plane
+              </Link>
+            </div>
+          </>
         )}
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {isSuperAdmin ? (
-            <Link to="/admin/registry" className="mos-btn mos-btn-primary mos-btn-sm">
-              Control Plane
-            </Link>
-          ) : !user ? (
-            <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-secondary mos-btn-sm">
-              Sign In
-            </button>
-          ) : null}
-        </div>
       </div>
     </div>
   );

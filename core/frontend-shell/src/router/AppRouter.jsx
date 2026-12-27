@@ -29,9 +29,6 @@ function ModuleRouteWrapper({ modules, site }) {
               Public access to module <code>{moduleId}</code> is temporarily paused.
             </span>
           </div>
-          <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-secondary mos-btn-sm">
-            Sign In
-          </button>
         </div>
       </div>
     );

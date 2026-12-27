@@ -49,6 +49,7 @@ async function run() {
     assert.equal(homeText.includes('Starter Emitter'), false, 'Guest / must not list modules');
     assert.equal(homeText.includes('Manage Registry'), false, 'Guest / must not show Manage Registry');
     assert.equal(homeText.includes('/modules/starter-emitter/index.html'), false, 'Guest / must not leak remote_entry_url');
+    assert.equal(await page.locator('button:has-text("Sign In")').count(), 0, 'Guest / maintenance screen must not show Sign In button');
 
     // 2. Guest at /admin/hub and /admin/registry sees ONLY AdminAccessGate
     for (const adminPath of ['/admin/hub', '/admin/registry']) {

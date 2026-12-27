@@ -40,12 +40,9 @@ export function DelegatedModuleLayout({ moduleConfig }) {
               maintenance
             </span>
           </div>
-          <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
             {site.site_tagline || 'This site is temporarily offline for scheduled maintenance.'}
           </p>
-          <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-secondary mos-btn-sm">
-            Admin Sign In
-          </button>
         </div>
       </div>
     );
