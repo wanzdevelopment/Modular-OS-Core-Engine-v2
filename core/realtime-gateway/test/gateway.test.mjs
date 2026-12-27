@@ -20,7 +20,7 @@ test('encodeRespCommand and parseRespFrame handle UTF-8 Pub/Sub frames and parti
   const cmd = encodeRespCommand(['SUBSCRIBE', 'modular_os_events']);
   assert.equal(cmd, '*2\r\n$9\r\nSUBSCRIBE\r\n$17\r\nmodular_os_events\r\n');
 
-  const payload = JSON.stringify({ id: '1', event: 'DEMO', payload: { text: 'Xin chào Việt Nam!' } });
+  const payload = JSON.stringify({ id: '1', event: 'DEMO', payload: { text: 'Hello UTF-8 🌍!' } });
   const byteLen = Buffer.byteLength(payload, 'utf8');
   const full = Buffer.from(`*3\r\n$7\r\nmessage\r\n$17\r\nmodular_os_events\r\n$${byteLen}\r\n${payload}\r\n`);
 

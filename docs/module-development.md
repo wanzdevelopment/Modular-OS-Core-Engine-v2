@@ -1,37 +1,37 @@
-# Hướng dẫn phát triển Module (Plug-and-Play)
+# Module Development Guide (Plug-and-Play)
 
-Module là các ứng dụng nghiệp vụ độc lập (Blog, Cửa hàng, CRM, Dashboard...) gắn vào ModularOS v2 qua registry và giao tiếp với phần còn lại của hệ thống bằng Event Bus.
+Modules are independent business applications (Blog, Store, CRM, Analytics Dashboard, etc.) registered in ModularOS v2 and communicating strictly through the Event Bus.
 
-## 1. Quy trình tạo & gắn module mới
+## 1. Creating & Plugging In a Module
 
-### Bước 1: Scaffold bằng CLI
+### Step 1: Scaffold with the CLI
 ```bash
-# Module tĩnh (chỉ frontend)
+# Static frontend-only module
 npm run create:module -- my-notes
 
-# Module fullstack (frontend + backend BFF giữ secret ký HMAC)
+# Fullstack module (frontend + BFF holding HMAC secret)
 npm run create:module -- my-billing --with-bff --port 4102
 
-# Tùy chọn kiểu mount và tên hiển thị
+# Optional mount type and display name
 npm run create:module -- my-widget --type web-component --name "My Widget"
 ```
 
-Các kiểu `--type` hợp lệ:
-- `iframe` *(mặc định)* — cô lập tối đa trong `<iframe sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer">`.
-- `web-component` — nạp `<script>` và mount custom element `<modular-${module_id} data-module-id="${module_id}">`.
-- `federation` — dynamic ESM `import(remote_entry_url)` và render default export React component với props `{ bridge: CoreBridge, auth: CoreAuth }`.
+Supported `--type` values:
+- `iframe` *(default)* — maximally isolated inside `<iframe sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer">`.
+- `web-component` — loads `<script>` and mounts custom element `<modular-${module_id} data-module-id="${module_id}">`.
+- `federation` — dynamic ESM `import(remote_entry_url)` rendering default export React component with props `{ bridge: CoreBridge, auth: CoreAuth }`.
 
-### Bước 2: Stage frontend bundle (0-config)
+### Step 2: Stage Frontend Bundles (Zero-Config)
 ```bash
 npm run build:modules
 ```
-[build-modules.mjs](../scripts/build-modules.mjs) tự động quét mọi thư mục con hợp lệ (`/^[a-z0-9][a-z0-9\-_]*$/`) trong `modules/`:
-- Nếu có `modules/<dir>/frontend/package.json`: chạy `npm run build` trong `frontend/` và copy `frontend/dist` → `dist/modules/<module_id>`.
-- Nếu không có `frontend/package.json` nhưng có `modules/<dir>/public`: copy thẳng `public/` → `dist/modules/<module_id>`.
-- `docker-compose.yml` mount sẵn `./dist/modules:/usr/share/nginx/html/modules:ro`, vì vậy **không cần sửa Nginx hay `docker-compose.yml`** cho phần static frontend.
+[build-modules.mjs](../scripts/build-modules.mjs) automatically scans valid subdirectories (`/^[a-z0-9][a-z0-9\-_]*$/`) under `modules/`:
+- If `modules/<dir>/frontend/package.json` exists: runs `npm run build` inside `frontend/` and copies `frontend/dist` → `dist/modules/<module_id>`.
+- Otherwise, if `modules/<dir>/public` exists: copies `public/` → `dist/modules/<module_id>`.
+- `docker-compose.yml` mounts `./dist/modules:/usr/share/nginx/html/modules:ro`, so **no Nginx or `docker-compose.yml` edits are required** for static bundles.
 
-### Bước 3: Thêm service BFF *(chỉ khi dùng `--with-bff`)*
-Thêm service `<module_id>-api` vào `docker-compose.yml` (hoặc file override riêng):
+### Step 3: Add the BFF Service *(only with `--with-bff`)*
+Add `<module_id>-api` to `docker-compose.yml` (or an override file):
 
 ```yaml
 my-billing-api:
@@ -51,17 +51,17 @@ my-billing-api:
     - modular-net
 ```
 
-> Lưu ý: Tên hostname service nên kết thúc bằng `-api` để khớp mẫu mặc định `ALLOWED_BACKEND_HOSTS=*-api` (chống SSRF). Không cần thêm route vào `nginx.conf`.
+> Tip: End the service hostname with `-api` to match the default SSRF allowlist `ALLOWED_BACKEND_HOSTS=*-api`. No changes to `nginx.conf` are needed.
 
-### Bước 4: Đăng ký bằng `Import Manifest`
-1. Mở `/admin/registry?tab=modules` → **Import Manifest**.
-2. Dán hoặc tải file `modules/<id>/manifest.json`.
-3. Lưu **`issued_secret`** (chỉ hiển thị duy nhất 1 lần khi tạo mới) vào `.env` của BFF. Re-import cùng `module_id` sẽ cập nhật metadata mà **không** xoay/lộ secret cũ.
-4. Nếu muốn làm trang chủ `/`, bấm **Set Home** trên dòng module đó. Nếu muốn gắn lên thanh điều hướng public của module khác, cấu hình trong **Control Plane → Site**.
+### Step 4: Register via `Import Manifest`
+1. Open `/admin/registry?tab=modules` → **Import Manifest**.
+2. Paste or upload `modules/<id>/manifest.json`.
+3. Save the one-time **`issued_secret`** (shown only on initial creation) into your BFF's `.env`. Re-importing the same `module_id` updates metadata without rotating or exposing the existing secret.
+4. Click **Set Home** to delegate `/` to this module, or configure links under **Control Plane → Site**.
 
-## 2. Schema `manifest.json`
+## 2. `manifest.json` Schema
 
-Ví dụ thực tế từ [modules/starter-emitter/manifest.json](../modules/starter-emitter/manifest.json):
+Real example from [modules/starter-emitter/manifest.json](../modules/starter-emitter/manifest.json):
 
 ```json
 {
@@ -82,20 +82,20 @@ Ví dụ thực tế từ [modules/starter-emitter/manifest.json](../modules/sta
 }
 ```
 
-| Trường | Bắt buộc | Ghi chú |
+| Field | Required | Notes |
 | :--- | :---: | :--- |
-| `module_id` | Có | Pattern `/^[a-z0-9][a-z0-9\-_]*$/`, duy nhất |
-| `name` | Có | Tên hiển thị |
-| `frontend_type` | Không | `iframe` (mặc định), `web-component`, `federation` |
-| `remote_entry_url` | Có | Đường dẫn cục bộ (`/modules/...`) hoặc origin nằm trong `ALLOWED_MODULE_ORIGINS` (chặn `javascript:`, traversal) |
-| `backend_url` | Không | URL nội bộ HTTP/HTTPS cho dynamic proxy `/api/modules/<id>/*`. Phải qua guard SSRF (`ALLOWED_BACKEND_HOSTS`, chặn `localhost`, `mysql`, `redis-broker`, `laravel-core`, `realtime-gateway`, `nginx-proxy` và IP private/metadata) |
-| `health_url` | Không | Endpoint cho Control Plane đo sức khỏe & latency (`GET /api/core/admin/modules/health`), phải trả `2xx` |
-| `requires_auth` | Không | `true` = ẩn khỏi khách ở `/api/bootstrap`, chặn static bundle (`auth_request`), chặn BFF proxy (`proxy.mjs`), yêu cầu JWT ở Gatekeeper |
-| `events.emits` | Không | Được map sang `allowed_events` (whitelist). Bỏ trống = không hạn chế namespace ngoài reserved; `[]` = cấm publish |
+| `module_id` | Yes | Unique, matches `/^[a-z0-9][a-z0-9\-_]*$/` |
+| `name` | Yes | Human-readable display name |
+| `frontend_type` | No | `iframe` (default), `web-component`, `federation` |
+| `remote_entry_url` | Yes | Local path (`/modules/...`) or origin listed in `ALLOWED_MODULE_ORIGINS` (blocks `javascript:` and traversal) |
+| `backend_url` | No | Internal HTTP/HTTPS URL for dynamic proxy `/api/modules/<id>/*`. Checked by SSRF guard (`ALLOWED_BACKEND_HOSTS`, blocks `localhost`, `mysql`, `redis-broker`, `laravel-core`, `realtime-gateway`, `nginx-proxy`, and private/metadata IPs) |
+| `health_url` | No | Endpoint probed by Control Plane (`GET /api/core/admin/modules/health`) to measure availability and latency; must return `2xx` |
+| `requires_auth` | No | `true` = hidden from guests in `/api/bootstrap`, gated on static bundle (`auth_request`), gated on BFF proxy (`proxy.mjs`), and enforces JWT in Gatekeeper |
+| `events.emits` | No | Mapped to `allowed_events` whitelist. Omitted = unrestricted non-reserved; `[]` = deny all publishes |
 
-## 3. Phát sự kiện từ BFF bằng `@modular-os/bridge/server`
+## 3. Publishing Events from a BFF (`@modular-os/bridge/server`)
 
-Không bao giờ để `MODULE_SECRET` ở frontend. Hãy gọi `publishEvent()` từ server/BFF:
+Never place `MODULE_SECRET` in frontend code. Publish from your backend using `publishEvent()`:
 
 ```js
 import { publishEvent } from '@modular-os/bridge/server';
@@ -107,12 +107,12 @@ const result = await publishEvent({
   event: 'MY_BILLING_INVOICE_PAID',
   payload: { invoice_id: 1024, amount: 500000 },
   scope: 'public', // 'public' | 'user' | 'admin'
-  // targetUserId: 42, // chỉ dùng khi scope = 'user'
-  // bearerToken: userJwt, // bắt buộc nếu module có requires_auth = true
+  // targetUserId: 42, // only when scope = 'user'
+  // bearerToken: userJwt, // required when module has requires_auth = true
 });
 ```
 
-Nếu gọi endpoint khác cần tự ký HMAC, dùng `signGatewayRequest()` từ `@modular-os/bridge/server`:
+If you need raw HMAC headers for custom calls, use `signGatewayRequest()` from `@modular-os/bridge/server`:
 
 ```js
 import { signGatewayRequest } from '@modular-os/bridge/server';
@@ -125,43 +125,43 @@ const { timestamp, nonce, signature } = signGatewayRequest({
 });
 ```
 
-### Quy tắc Event ACL & Reserved Namespace
-- Các tiền tố sau bị **cấm** tuyệt đối đối với module (chỉ Kernel/Extension nội bộ được phép dùng): `MODULE_`, `EXTENSION_`, `USER_`, `CORE_`, `SYSTEM_`.
-- `allowed_events`: hỗ trợ khớp chính xác (`DEMO_PING`), wildcard cuối (`DEMO_*`), hoặc `*`.
-- `allowed_scopes`: mặc định chỉ cho phép `['public']`. Nếu cần phát `user` hoặc `admin`, cập nhật `allowed_scopes` trong Registry qua API quản trị (`PUT /api/core/admin/modules/{id}`).
+### Event ACL & Reserved Namespaces
+- Reserved prefixes are strictly **forbidden** for modules (kernel/extension use only): `MODULE_`, `EXTENSION_`, `USER_`, `CORE_`, `SYSTEM_`.
+- `allowed_events`: supports exact match (`DEMO_PING`), trailing wildcard (`DEMO_*`), or `*`.
+- `allowed_scopes`: defaults to `['public']`. Update `allowed_scopes` via `PUT /api/core/admin/modules/{id}` to allow `user` or `admin`.
 
-## 4. Nhận sự kiện ở Frontend
+## 4. Subscribing to Events in Frontend Code
 
-### Trong `web-component` hoặc `federation`
-Dùng trực tiếp `CoreBridge.on()`:
+### Inside `web-component` or `federation`
+Use `CoreBridge.on()` directly:
 
 ```js
 import { CoreBridge } from '@modular-os/bridge';
 
 const unsubscribe = CoreBridge.on('STARTER_MESSAGE_SENT', (payload) => {
-  console.log('Nhận event:', payload);
+  console.log('Received event:', payload);
 });
 
-// Khi unmount
+// On unmount
 unsubscribe();
 ```
 
-### Trong sandboxed `iframe`
-Host Shell chỉ forward các event có `scope === 'public'` vào `iframe` qua `postMessage`:
+### Inside a sandboxed `iframe`
+The Host Shell forwards only `scope === 'public'` events to iframes via `postMessage`:
 
 ```js
 window.addEventListener('message', (event) => {
   if (event.source !== window.parent) return;
   if (event.data?.type !== 'MODULAR_OS_EVENT') return;
   const { id, eventName, payload } = event.data;
-  console.log('Nhận event public:', id, eventName, payload);
+  console.log('Received public event:', id, eventName, payload);
 });
 ```
 
-> Bảo mật: Khi hiển thị dữ liệu từ event trong iframe, luôn dùng `textContent` hoặc escape đúng cách, không dùng `innerHTML` với dữ liệu động.
+> Security: Always render event payload fields with `textContent` or proper escaping — never inject untrusted data with `innerHTML`.
 
-## 5. Tài liệu liên quan
+## 5. Related Documentation
 
-- [Tích hợp CAMS vào Module](cams-integration.md)
-- [Kiến trúc hệ thống](architecture.md)
-- [Bảo mật & API Reference](security-and-api.md)
+- [CAMS Integration Guide](cams-integration.md)
+- [System Architecture](architecture.md)
+- [Security & API Reference](security-and-api.md)

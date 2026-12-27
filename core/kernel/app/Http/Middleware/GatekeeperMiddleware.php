@@ -35,7 +35,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'MISSING_MODULE_ID',
-                'message' => 'Lỗi bảo mật Zero-Trust: Thiếu Header định danh [X-Module-ID].',
+                'message' => 'Zero-Trust error: Missing [X-Module-ID] header.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -47,7 +47,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'UNAUTHORIZED_OR_INACTIVE_MODULE',
-                'message' => "Module [{$moduleId}] không tồn tại trên hệ thống hoặc đã bị tắt kích hoạt.",
+                'message' => "Module [{$moduleId}] does not exist or is inactive.",
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -59,7 +59,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'MISSING_TIMESTAMP',
-                'message' => 'Lỗi bảo mật Anti-Replay: Thiếu hoặc sai định dạng Header [X-Timestamp].',
+                'message' => 'Anti-Replay error: Missing or invalid [X-Timestamp] header.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -73,7 +73,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'REPLAY_ATTACK_DETECTED',
-                'message' => "Yêu cầu bị từ chối: Lệch thời gian quá {$maxSkew} giây (Nghi vấn Replay Attack).",
+                'message' => "Request rejected: Timestamp skew exceeds {$maxSkew} seconds (possible replay attack).",
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -83,7 +83,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'MISSING_OR_INVALID_NONCE',
-                'message' => 'Lỗi bảo mật Anti-Replay: Thiếu hoặc sai định dạng Header [X-Nonce].',
+                'message' => 'Anti-Replay error: Missing or invalid [X-Nonce] header.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -93,7 +93,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'MISSING_HMAC_SIGNATURE',
-                'message' => 'Lỗi bảo mật Anti-Mesh: Thiếu chữ ký số [X-HMAC-Signature].',
+                'message' => 'Anti-Mesh error: Missing [X-HMAC-Signature] header.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -102,7 +102,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'MODULE_SECRET_NOT_CONFIGURED',
-                'message' => "Lỗi bảo mật Zero-Trust: Module [{$moduleId}] chưa thiết lập khóa bí mật (Secret Key).",
+                'message' => "Zero-Trust error: Module [{$moduleId}] has no secret key configured.",
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -115,7 +115,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'INVALID_HMAC_SIGNATURE',
-                'message' => 'Chữ ký HMAC không khớp! Dữ liệu đã bị can thiệp hoặc khóa bí mật không đúng.',
+                'message' => 'HMAC signature mismatch. Payload may have been tampered with or secret key is incorrect.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -126,7 +126,7 @@ class GatekeeperMiddleware
             return response()->json([
                 'success' => false,
                 'error_code' => 'REPLAY_NONCE_DETECTED',
-                'message' => 'Yêu cầu bị từ chối: Nonce đã được sử dụng trước đó (Replay Attack).',
+                'message' => 'Request rejected: Nonce has already been used (replay attack).',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -137,7 +137,7 @@ class GatekeeperMiddleware
                 return response()->json([
                     'success' => false,
                     'error_code' => 'AUTH_TOKEN_REQUIRED',
-                    'message' => "Module [{$moduleId}] yêu cầu xác thực người dùng. Thiếu Authorization Bearer token.",
+                    'message' => "Module [{$moduleId}] requires user authentication. Missing Authorization Bearer token.",
                 ], Response::HTTP_UNAUTHORIZED);
             }
 
@@ -148,7 +148,7 @@ class GatekeeperMiddleware
                 return response()->json([
                     'success' => false,
                     'error_code' => 'INVALID_EXPIRED_TOKEN',
-                    'message' => 'JWT Token không hợp lệ, đã hết hạn, đã thu hồi hoặc tài khoản bị khóa.',
+                    'message' => 'JWT token is invalid, expired, revoked, or user account is inactive.',
                 ], Response::HTTP_UNAUTHORIZED);
             }
 

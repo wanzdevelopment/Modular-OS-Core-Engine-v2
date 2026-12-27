@@ -1,36 +1,36 @@
-# Hướng dẫn tích hợp CAMS vào Module
+# CAMS Integration Guide for Modules
 
-**CAMS (Core Account Management System)** là extension định danh tập trung của ModularOS v2. Tài liệu này hướng dẫn tích hợp xác thực, phân quyền (RBAC) và quản lý phiên cho cả **Module BFF** lẫn **Module Frontend**.
+**CAMS (Core Account Management System)** is the centralized identity provider in ModularOS v2. This guide covers authentication, RBAC, and session handling for both **Module BFFs** and **Module Frontends**.
 
-## 1. Kiến trúc phiên v2 (HttpOnly Cookie + Rotating Refresh)
+## 1. v2 Session Architecture (HttpOnly Cookies + Rotating Refresh)
 
-| Cookie | TTL mặc định | SameSite | Path | HttpOnly | Mục đích |
+| Cookie | Default TTL | SameSite | Path | HttpOnly | Purpose |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| `mos_access_token` | `900s` (15 phút, `JWT_TTL_SECONDS`) | `Lax` | `/` | Có | HS256 JWT chứa `sub`, `user_id`, `jti`, `iat`, `iat_ms`, `exp`, `iss`, `global_role` |
-| `mos_refresh_token` | `604800s` (7 ngày, `REFRESH_TTL_SECONDS`) | `Strict` | `/api` | Có | Token opaque (`mosr_...`) lưu hash SHA-256 trong bảng `refresh_tokens` theo `family_id` |
+| `mos_access_token` | `900s` (15m, `JWT_TTL_SECONDS`) | `Lax` | `/` | Yes | HS256 JWT containing `sub`, `user_id`, `jti`, `iat`, `iat_ms`, `exp`, `iss`, `global_role` |
+| `mos_refresh_token` | `604800s` (7d, `REFRESH_TTL_SECONDS`) | `Strict` | `/api` | Yes | Opaque token (`mosr_...`), stored SHA-256 hashed in `refresh_tokens` by `family_id` |
 
-Nguyên tắc quan trọng:
-- **Zero `localStorage` JWT:** `CoreAuth.getToken()` luôn trả về `null`. Thông tin user chỉ giữ trong bộ nhớ (`CoreAuth.getUser()`).
-- **CSRF defense-in-depth:** Mọi request thay đổi dữ liệu (`POST`, `PUT`, `PATCH`, `DELETE`) dùng cookie **bắt buộc** kèm header `X-Requested-With: XMLHttpRequest` (hoặc `Origin` nằm trong `CORS_ALLOWED_ORIGINS` / `APP_URL`).
-- **Phát hiện tái sử dụng (Reuse Detection):** Gửi lại một refresh token đã xoay/thu hồi sẽ lập tức thu hồi cả `family_id` và **toàn bộ phiên đang mở** của user đó.
-- **Thu hồi tức thời theo mili-giây (`iat_ms`):** Đổi mật khẩu, hạ quyền, khóa/xóa tài khoản hoặc reuse refresh token đều đẩy `cams:revoked_before:<user_id>` lên Redis và đá SSE stream đang mở ngay lập tức.
+Key guarantees:
+- **Zero `localStorage` JWTs:** `CoreAuth.getToken()` always returns `null`. User profiles live only in memory (`CoreAuth.getUser()`).
+- **CSRF defense-in-depth:** Cookie-authenticated mutations (`POST`, `PUT`, `PATCH`, `DELETE`) **must** include `X-Requested-With: XMLHttpRequest` (or an allowed `Origin` in `CORS_ALLOWED_ORIGINS` / `APP_URL`).
+- **Refresh reuse detection:** Replaying a rotated or revoked refresh token immediately revokes the entire `family_id` and **all active sessions** for that user.
+- **Millisecond revocation (`iat_ms`):** Password changes, demotions, bans/deletions, or refresh reuse push `cams:revoked_before:<user_id>` to Redis and immediately kick open SSE streams.
 
 ---
 
-## 2. Tích hợp ở Module Backend / BFF (`/api/modules/<id>/*`)
+## 2. Module Backend / BFF Integration (`/api/modules/<id>/*`)
 
-### Trường hợp A: Module đặt `requires_auth: true` trong Registry
-Khi trình duyệt hoặc client gọi `/api/modules/<module_id>/*`, `realtime-gateway` ([proxy.mjs](../core/realtime-gateway/src/proxy.mjs)) sẽ tự động:
-1. **Xóa sạch** mọi header giả mạo bắt đầu bằng `x-modular-user-*` do client gửi lên.
-2. Trích xuất token từ `Authorization: Bearer ...` hoặc cookie `mos_access_token`.
-3. Kiểm tra CSRF (`X-Requested-With: XMLHttpRequest`) đối với request mutation qua cookie.
-4. Xác minh chữ ký HS256, `iss`, `exp` và kiểm tra thu hồi trên Redis (`cams:revoked:<jti>`, `cams:revoked_before:<user_id>`).
-5. Nếu không hợp lệ → trả thẳng `401` (hoặc `403` nếu lỗi CSRF).
-6. Nếu hợp lệ → bơm 2 header tin cậy xuống BFF của bạn:
-   - `x-modular-user-id`: ID người dùng (`sub` / `user_id`)
-   - `x-modular-user-role`: vai trò toàn cục (`user` | `admin` | `super_admin`)
+### When `requires_auth: true` in Registry
+When a client calls `/api/modules/<module_id>/*`, `realtime-gateway` ([proxy.mjs](../core/realtime-gateway/src/proxy.mjs)) automatically:
+1. **Strips** any spoofed incoming `x-modular-user-*` headers.
+2. Reads the JWT from `Authorization: Bearer ...` or the `mos_access_token` cookie.
+3. Enforces CSRF (`X-Requested-With: XMLHttpRequest`) on cookie-authenticated mutations.
+4. Verifies the HS256 signature, `iss`, `exp`, and Redis revocation keys (`cams:revoked:<jti>`, `cams:revoked_before:<user_id>`).
+5. Rejects invalid/missing tokens with `401` (or CSRF failures with `403`).
+6. Injects two trusted headers upstream to your BFF:
+   - `x-modular-user-id`: authenticated user ID (`sub` / `user_id`)
+   - `x-modular-user-role`: global role (`user` | `admin` | `super_admin`)
 
-### Ví dụ xử lý danh tính & RBAC trong Node.js BFF
+### Node.js BFF Identity & RBAC Example
 ```js
 import http from 'node:http';
 
@@ -40,7 +40,7 @@ function sendJson(res, status, data) {
 }
 
 const server = http.createServer(async (req, res) => {
-  // Đã được realtime-gateway xác thực và strip spoofed headers khi module.requires_auth = true
+  // Verified and injected by realtime-gateway when module.requires_auth = true
   const userId = req.headers['x-modular-user-id'];
   const userRole = req.headers['x-modular-user-role'];
 
@@ -52,7 +52,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 401, { success: false, message: 'Authentication required' });
   }
 
-  // Kiểm tra RBAC cục bộ trong module
+  // Local module RBAC check
   if (req.url === '/admin/reports' && !['admin', 'super_admin'].includes(userRole)) {
     return sendJson(res, 403, { success: false, message: 'Admin role required' });
   }
@@ -63,10 +63,10 @@ const server = http.createServer(async (req, res) => {
 server.listen(4102, '0.0.0.0');
 ```
 
-> **Cảnh báo bảo mật:** Không bao giờ mở port của `<module>-api` ra host/Internet. Chỉ nhận traffic đi qua `realtime-gateway` trong mạng Docker `modular-net`. Nếu module có `requires_auth = false`, `proxy.mjs` sẽ vẫn xóa `x-modular-user-*` giả nhưng **không** bơm danh tính.
+> **Security warning:** Never expose `<module>-api` ports to the host or public Internet. Accept traffic exclusively through `realtime-gateway` inside `modular-net`. When `requires_auth = false`, `proxy.mjs` still strips spoofed `x-modular-user-*` headers but does **not** inject identity headers.
 
-### Khi BFF publish sự kiện cho module `requires_auth = true`
-`GatekeeperMiddleware` yêu cầu thêm header `Authorization: Bearer <user_jwt>` khi `module.requires_auth = true`. Truyền nó vào `publishEvent()`:
+### Publishing Events from a `requires_auth = true` BFF
+`GatekeeperMiddleware` requires `Authorization: Bearer <user_jwt>` when `module.requires_auth = true`. Pass `bearerToken` into `publishEvent()`:
 
 ```js
 import { publishEvent } from '@modular-os/bridge/server';
@@ -88,24 +88,24 @@ await publishEvent({
 
 ---
 
-## 3. Tích hợp ở Module Frontend
+## 3. Module Frontend Integration
 
-### Trường hợp 1: `web-component` hoặc `federation` (cùng origin với Host Shell)
-Có thể dùng trực tiếp `CoreAuth` từ `@modular-os/bridge` và gọi BFF bằng `credentials: 'include'`:
+### Case 1: `web-component` or `federation` (same origin as Host Shell)
+Use `CoreAuth` from `@modular-os/bridge` and call your BFF with `credentials: 'include'`:
 
 ```js
 import { CoreAuth } from '@modular-os/bridge';
 
-// Đọc user hiện tại trong bộ nhớ (không có localStorage)
+// Read in-memory user profile (no localStorage)
 const user = CoreAuth.getUser();
 
-// Lắng nghe khi đăng nhập / đăng xuất / cập nhật hồ sơ
+// React to login / logout / refresh / profile updates
 window.addEventListener('MODULAR_OS_AUTH_CHANGED', (e) => {
   const nextUser = e.detail?.user || CoreAuth.getUser();
   console.log('Auth changed:', nextUser);
 });
 
-// Gọi API BFF có bảo vệ CSRF
+// CSRF-safe authenticated BFF call
 async function createOrder(payload) {
   let res = await fetch('/api/modules/my-billing/orders', {
     method: 'POST',
@@ -119,7 +119,7 @@ async function createOrder(payload) {
   });
 
   if (res.status === 401) {
-    // refreshSession() tự deduplicate để tránh kích hoạt nhầm reuse detection
+    // refreshSession() deduplicates concurrent calls to avoid false reuse alerts
     const refreshed = await CoreAuth.refreshSession('/api/core');
     if (!refreshed) {
       CoreAuth.requireLogin();
@@ -141,43 +141,43 @@ async function createOrder(payload) {
 }
 ```
 
-### Trường hợp 2: Sandboxed `iframe`
-`UniversalModuleLoader` gắn iframe với `sandbox="allow-scripts allow-forms allow-popups"` (không có `allow-same-origin`). Hệ quả kỹ thuật quan trọng:
-- Origin bên trong iframe là **`null` (opaque origin)** — trình duyệt sẽ **không** tự đính kèm cookie `SameSite=Lax`/`Strict` khi fetch từ bên trong iframe.
-- Vì vậy, `iframe` phù hợp cho module **public** hoặc module giao tiếp qua BFF không cần cookie phiên của Host Shell. Nếu cần gọi API có xác thực cookie người dùng, hãy dùng kiểu mount **`federation`** hoặc **`web-component`**.
-- Để mở hộp thoại đăng nhập CAMS của Host Shell từ bên trong iframe:
+### Case 2: Sandboxed `iframe`
+`UniversalModuleLoader` mounts iframes with `sandbox="allow-scripts allow-forms allow-popups"` (without `allow-same-origin`):
+- The iframe runs inside an **opaque `null` origin**, so browsers **omit `SameSite=Lax`/`Strict` cookies** on fetches initiated inside the iframe.
+- Use `iframe` for **public** or isolated widgets; use **`federation`** or **`web-component`** whenever a module needs cookie-authenticated calls to its BFF.
+- To open the Host Shell login dialog from inside an iframe:
 
 ```js
 window.parent.postMessage({ type: 'MODULAR_OS_REQUIRE_LOGIN' }, '*');
 ```
 
-> Lưu ý: `UniversalModuleLoader` kiểm tra chặt `event.source === iframeRef.current?.contentWindow` trước khi chuyển tiếp yêu cầu mở modal đăng nhập.
+> Note: `UniversalModuleLoader` strictly verifies `event.source === iframeRef.current?.contentWindow` before opening the login modal.
 
 ---
 
-## 4. API & CustomEvent tham chiếu của CAMS
+## 4. CAMS HTTP & CustomEvent Reference
 
 ### HTTP Endpoints (prefix `/api/core/extensions/cams`)
 
-| Method | Path | Auth | Rate limit bucket | Mô tả |
+| Method | Path | Auth | Rate limit bucket | Description |
 | :--- | :--- | :---: | :--- | :--- |
-| `POST` | `/login` | Không | `cams-login` (`10/phút`, Nginx `20/phút`) | Đăng nhập, trả JSON `{ success, token, expires_in, user }` và gắn 2 HttpOnly cookie |
-| `POST` | `/refresh` | Refresh cookie + CSRF | `cams-refresh` (`30/phút`, Nginx `20/phút`) | Xoay vòng refresh token + cấp access cookie mới; reuse → thu hồi cả family + user |
-| `GET` | `/me` | `cams.auth` | `api_limit` | Lấy thông tin user đang đăng nhập (kèm `status`) |
-| `POST` | `/logout` | `cams.auth` | `api_limit` | Thu hồi `jti` + family refresh token, đá SSE stream, xóa cookie |
-| `POST` | `/profile/update` | `cams.auth` + CSRF | `api_limit` | Cập nhật `displayName` (`max:100`) và `avatar` (`url:http,https` hoặc `null` để xóa), phát `USER_PROFILE_UPDATED` |
-| `POST` | `/password` | `cams.auth` + CSRF | `cams-password` (`10/phút`) | Kiểm tra `current_password`, đổi `new_password` (`min:10, confirmed`), thu hồi toàn bộ phiên cũ và cấp lại cookie mới |
+| `POST` | `/login` | Public | `cams-login` (`10/min`, Nginx `20/min`) | Authenticates user, returns `{ success, token, expires_in, user }`, sets both HttpOnly cookies |
+| `POST` | `/refresh` | Refresh cookie + CSRF | `cams-refresh` (`30/min`, Nginx `20/min`) | Rotates refresh token and issues a new access cookie; reuse revokes the entire family and user sessions |
+| `GET` | `/me` | `cams.auth` | `api_limit` | Returns current authenticated user (with `status`) |
+| `POST` | `/logout` | `cams.auth` | `api_limit` | Revokes `jti` + refresh family, disconnects SSE stream, clears cookies |
+| `POST` | `/profile/update` | `cams.auth` + CSRF | `api_limit` | Updates `displayName` (`max:100`) and `avatar` (`url:http,https` or `null` to clear), emits `USER_PROFILE_UPDATED` |
+| `POST` | `/password` | `cams.auth` + CSRF | `cams-password` (`10/min`) | Verifies `current_password`, sets `new_password` (`min:10, confirmed`), revokes all prior sessions, reissues cookies |
 
 ### Browser CustomEvents (`window`)
 
-| Tên event | Payload `detail` | Ý nghĩa |
+| Event name | `detail` payload | Purpose |
 | :--- | :--- | :--- |
-| `MODULAR_OS_AUTH_CHANGED` | `{ user: UserProfile \| null }` | Phát mỗi khi đăng nhập, đăng xuất, refresh hoặc cập nhật hồ sơ |
-| `MODULAR_OS_REQUIRE_LOGIN` | `{ action, redirectUrl, timestamp }` | Mở `GlobalLoginModal` |
-| `MODULAR_OS_OPEN_PROFILE` | — | Mở `ProfileModal` (đổi tên, avatar URL, mật khẩu) |
+| `MODULAR_OS_AUTH_CHANGED` | `{ user: UserProfile \| null }` | Fired on login, logout, refresh, and profile updates |
+| `MODULAR_OS_REQUIRE_LOGIN` | `{ action, redirectUrl, timestamp }` | Opens `GlobalLoginModal` |
+| `MODULAR_OS_OPEN_PROFILE` | — | Opens `ProfileModal` (display name, avatar URL, password change) |
 
-## 5. Tài liệu liên quan
+## 5. Related Documentation
 
-- [Phát triển Module](module-development.md)
-- [Bảo mật & API Reference](security-and-api.md)
-- [Vận hành & Triển khai Production](operations-and-deployment.md)
+- [Module Development](module-development.md)
+- [Security & API Reference](security-and-api.md)
+- [Operations & Production Deployment](operations-and-deployment.md)

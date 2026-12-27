@@ -178,7 +178,7 @@ export class CoreAuth {
         });
 
         if (!response.ok) {
-            throw new Error(`Cập nhật hồ sơ thất bại: HTTP ${response.status}`);
+            throw new Error(`Profile update failed: HTTP ${response.status}`);
         }
 
         const body = await response.json().catch(() => null);

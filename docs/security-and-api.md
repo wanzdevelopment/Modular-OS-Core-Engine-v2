@@ -1,122 +1,122 @@
-# Bảo mật, Event Bus & API Reference
+# Security Model, Event Bus & API Reference
 
-## 1. Mô hình phòng thủ nhiều lớp (Defense-in-Depth)
+## 1. Defense-in-Depth Matrix
 
-| Lớp | Cơ chế thực thi |
+| Layer | Enforcement |
 | :--- | :--- |
-| Edge TLS (Production) | Caddy auto-TLS, `Strict-Transport-Security: max-age=31536000; includeSubDomains`, ẩn header `Server` |
-| Nginx Gateway | `server_tokens off`, gzip, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, CSP (`script-src 'self'`, `object-src 'none'`), giới hạn body (`16k` auth/ticket, `256k` API), rate limit riêng cho `api_limit` (`30r/s`), `auth_limit` (`20r/m`), `ticket_limit` (`10r/m`) |
-| Static Bundle Gate | `auth_request /_internal/module-access` fail-closed cho mọi `/modules/*` (không đăng ký/bị tắt → `403`, private thiếu/revoked token → `401`) |
-| Dynamic BFF Proxy | Strip `x-modular-user-*` giả, verify JWT + Redis revocation, CSRF check khi mutation qua cookie |
-| CAMS Auth | HttpOnly cookie `SameSite=Lax`/`Strict`, rotating refresh token SHA-256 + reuse detection, thu hồi tức thời theo mili-giây (`iat_ms`), tách riêng throttle bucket (`cams-login`, `cams-refresh`, `cams-password`) |
-| M2M Gatekeeper | Canonical `HMAC-SHA256`, `X-Timestamp` (skew mặc định `60s`), `X-Nonce` (TTL `180s`, lưu **sau** khi verify chữ ký), Event ACL, cấm reserved prefixes |
-| SSRF Guard | Kiểm tra `backend_url`/`health_url` theo `ALLOWED_BACKEND_HOSTS` (mặc định `*-api`), chặn host nội bộ, phân giải DNS & chặn IP private/metadata, `withoutRedirecting()`, giới hạn phản hồi probe |
+| Edge TLS (Production) | Caddy auto-TLS, `Strict-Transport-Security: max-age=31536000; includeSubDomains`, strips `Server` header |
+| Nginx Gateway | `server_tokens off`, gzip, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, CSP (`script-src 'self'`, `object-src 'none'`), body caps (`16k` auth/ticket, `256k` API), isolated rate limits (`api_limit` `30r/s`, `auth_limit` `20r/m`, `ticket_limit` `10r/m`) |
+| Static Bundle Gate | Fail-closed `auth_request /_internal/module-access` on `/modules/*` (unregistered/disabled → `403`, private missing/revoked token → `401`) |
+| Dynamic BFF Proxy | Strips spoofed `x-modular-user-*` headers, verifies JWT + Redis revocation, enforces CSRF on cookie mutations |
+| CAMS Auth | HttpOnly `SameSite=Lax`/`Strict` cookies, SHA-256 rotating refresh tokens + reuse detection, millisecond revocation (`iat_ms`), separate throttle buckets (`cams-login`, `cams-refresh`, `cams-password`) |
+| M2M Gatekeeper | Canonical `HMAC-SHA256`, `X-Timestamp` (default skew `60s`), `X-Nonce` (TTL `180s`, stored **after** signature check), Event ACLs, reserved prefix blocking |
+| SSRF Guard | Validates `backend_url`/`health_url` against `ALLOWED_BACKEND_HOSTS` (default `*-api`), blocks internal hosts, resolves DNS against private/metadata IPs, `withoutRedirecting()`, capped probe response size |
 
 ---
 
-## 2. Chuẩn ký M2M HMAC-SHA256 (`GatekeeperMiddleware`)
+## 2. Canonical M2M HMAC-SHA256 (`GatekeeperMiddleware`)
 
-Mọi request tới `POST /api/core/event-bus/publish` phải gửi đủ 4 header:
+Every request to `POST /api/core/event-bus/publish` must include:
 
-| Header | Định dạng |
+| Header | Format |
 | :--- | :--- |
-| `X-Module-ID` | `module_id` đang active trong `modules_registry` |
-| `X-Timestamp` | Epoch giây hoặc mili-giây (độ lệch tối đa `GATEKEEPER_TIMESTAMP_SKEW`, mặc định `60s`) |
-| `X-Nonce` | Regex `/^[A-Za-z0-9_\-]{8,128}$/`, duy nhất trong cửa sổ `GATEKEEPER_NONCE_TTL` (`180s`) |
+| `X-Module-ID` | Active `module_id` in `modules_registry` |
+| `X-Timestamp` | Epoch seconds or milliseconds (max skew `GATEKEEPER_TIMESTAMP_SKEW`, default `60s`) |
+| `X-Nonce` | Regex `/^[A-Za-z0-9_\-]{8,128}$/`, unique within `GATEKEEPER_NONCE_TTL` (`180s`) |
 | `X-HMAC-Signature` | `hex(HMAC_SHA256(canonicalString, moduleSecret))` |
 
-Chuỗi canonical:
+Canonical string:
 ```text
 <UPPER_HTTP_METHOD>\n/<path_without_leading_slash>\n<X-Timestamp>\n<X-Nonce>\n<raw_body>
 ```
-Ví dụ cho `publish`:
+Example for `publish`:
 ```text
 POST\n/api/event-bus/publish\n1735267200000\n550e8400-e29b-41d4-a716-446655440000\n{"event":"PING","payload":{},"scope":"public"}
 ```
 
-*(Khuyến nghị dùng trực tiếp `publishEvent()` hoặc `signGatewayRequest()` từ `@modular-os/bridge/server` thay vì tự ghép chuỗi.)*
+*(Prefer `publishEvent()` or `signGatewayRequest()` from `@modular-os/bridge/server` over manual signing.)*
 
 ---
 
-## 3. Luồng SSE Single-Use Ticket
+## 3. Single-Use SSE Ticket Flow
 
-1. Trình duyệt đã đăng nhập gọi `POST /api/core/events/ticket` (cookie + `X-Requested-With: XMLHttpRequest`).
-2. Kernel sinh ticket hex 48 ký tự (`bin2hex(random_bytes(24))`), lưu claims vào Redis `sse:ticket:<ticket>` với TTL `SSE_TICKET_TTL_SECONDS` (mặc định `30s`).
-3. Trình duyệt mở `GET /api/core/events/stream?ticket=<ticket>`.
-4. `realtime-gateway` tiêu thụ ticket nguyên tử bằng **`GETDEL`**, kiểm tra thu hồi (`cams:revoked:*`, `cams:revoked_before:*`) rồi mở stream. Ticket dùng lại → `401`.
-5. **JWT không bao giờ xuất hiện trong query string** (`?token=...` luôn bị từ chối `401`).
-6. Khi logout/thu hồi, gateway phát `event: session_revoked` rồi đóng kết nối; `CoreBridge` ngừng reconnect ngay.
+1. Signed-in browser calls `POST /api/core/events/ticket` (HttpOnly cookie + `X-Requested-With: XMLHttpRequest`).
+2. Kernel creates a 48-char hex ticket (`bin2hex(random_bytes(24))`) and saves claims to Redis `sse:ticket:<ticket>` with TTL `SSE_TICKET_TTL_SECONDS` (default `30s`).
+3. Browser opens `GET /api/core/events/stream?ticket=<ticket>`.
+4. `realtime-gateway` consumes the ticket atomically via **`GETDEL`**, checks revocation (`cams:revoked:*`, `cams:revoked_before:*`), and opens the stream. Reusing a ticket returns `401`.
+5. **JWTs are never accepted in query strings** (`?token=...` always returns `401`).
+6. On logout or revocation, the gateway emits `event: session_revoked` and closes the socket; `CoreBridge` stops reconnecting immediately.
 
 ---
 
-## 4. Bảng REST API đầy đủ
+## 4. Complete REST API Reference
 
-Tất cả path bên dưới được gọi từ bên ngoài qua prefix `/api/core` (vd: `/api/core/bootstrap`).
+External callers reach Kernel routes under `/api/core` (e.g., `/api/core/bootstrap`).
 
 ### Public & Discovery
 
-| Method | Path | Auth | Mô tả |
+| Method | Path | Auth | Description |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/health` | Không / Admin | Khách chỉ nhận `{ status }`; `admin`/`super_admin` nhận thêm `checks` (`php_version`, `database`, `redis`, `timestamp`) |
-| `GET` | `/bootstrap` | Không / User | Trả `modules`, `default_home`, `extensions`, `site` (lọc dữ liệu private nếu là khách) |
-| `POST` | `/events/ticket` | `cams.auth` | Cấp single-use ticket mở SSE stream |
+| `GET` | `/health` | Public / Admin | Guests receive `{ status }` only; `admin`/`super_admin` also receive `checks` (`php_version`, `database`, `redis`, `timestamp`) |
+| `GET` | `/bootstrap` | Public / User | Returns `modules`, `default_home`, `extensions`, `site` (filtered for guests) |
+| `POST` | `/events/ticket` | `cams.auth` | Issues a single-use SSE connection ticket |
 
 ### Event Bus & Module BFF Proxy
 
-| Method | Path | Auth | Mô tả |
+| Method | Path | Auth | Description |
 | :--- | :--- | :---: | :--- |
-| `POST` | `/event-bus/publish` | Gatekeeper HMAC (+ JWT nếu `requires_auth`) | Đẩy event vào Redis Pub/Sub với Event ACL |
-| `GET` | `/api/core/events/stream?ticket=...` | Ticket (hoặc Bearer header) | SSE stream realtime |
-| `*` | `/api/modules/<id>/*` | Tùy `requires_auth` | Dynamic reverse proxy vào backend module |
+| `POST` | `/event-bus/publish` | Gatekeeper HMAC (+ JWT if `requires_auth`) | Publishes event to Redis Pub/Sub with ACL checks |
+| `GET` | `/api/core/events/stream?ticket=...` | Ticket (or Bearer header) | Real-time SSE stream |
+| `*` | `/api/modules/<id>/*` | Per `requires_auth` | Dynamic reverse proxy to the module backend |
 
 ### Notification Center (`/extensions/notifications`)
 
-| Method | Path | Auth | Mô tả |
+| Method | Path | Auth | Description |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/` | `cams.auth` | Lấy danh sách thông báo của user hiện tại & `unread_count` |
-| `POST` | `/read-all` | `cams.auth` | Đánh dấu toàn bộ thông báo của user là đã đọc |
-| `POST` | `/{id}/read` | `cams.auth` | Đánh dấu 1 thông báo đã đọc (có IDOR guard theo `user_id`) |
-| `POST` | `/send` | `cams.auth`, `role:super_admin,admin` | Gửi thông báo cho user cụ thể hoặc broadcast |
+| `GET` | `/` | `cams.auth` | Lists current user's notifications and `unread_count` |
+| `POST` | `/read-all` | `cams.auth` | Marks all notifications for current user as read |
+| `POST` | `/{id}/read` | `cams.auth` | Marks one notification as read (IDOR-guarded by `user_id`) |
+| `POST` | `/send` | `cams.auth`, `role:super_admin,admin` | Sends a targeted or broadcast notification |
 
 ### CAMS (`/extensions/cams`)
-Xem bảng đầy đủ ở [Tích hợp CAMS vào Module](cams-integration.md#4-api--customevent-tham-chiếu-của-cams).
+See the full table in [CAMS Integration Guide](cams-integration.md#4-cams-http--customevent-reference).
 
-### Admin Control Plane (`/admin`, bắt buộc `cams.auth` + `role:super_admin`)
+### Admin Control Plane (`/admin`, requires `cams.auth` + `role:super_admin`)
 
-| Nhóm | Method & Path | Mô tả |
+| Group | Method & Path | Description |
 | :--- | :--- | :--- |
-| Modules | `GET /admin/modules` | Liệt kê module (ẩn `secret_key_encrypted`, chỉ trả `secret_key_preview` + `has_secret`) |
-| | `POST /admin/modules` | Tạo module mới, trả `issued_secret` 1 lần |
-| | `POST /admin/modules/import-manifest` | Upsert module từ `manifest.json` (tạo mới trả `issued_secret`, cập nhật không lộ/xoay secret) |
-| | `GET /admin/modules/health` | Probe sức khỏe & đo latency (`latency_ms`) các module có `health_url` |
-| | `PUT /admin/modules/{id}` | Cập nhật metadata, `allowed_events`, `allowed_scopes`, `backend_url`, `health_url` |
-| | `PUT /admin/modules/{id}/toggle` | Bật/tắt module (đồng bộ Redis ngay) |
-| | `PUT /admin/modules/{id}/set-home` / `unset-home` | Đặt/gỡ module trang chủ `/` |
-| | `POST /admin/modules/{id}/rotate-secret` | Xoay HMAC secret mới |
-| | `DELETE /admin/modules/{id}` | Xóa module và xóa route/access key trên Redis |
-| Extensions | `GET /admin/extensions` | Liệt kê extension |
-| | `POST /admin/extensions` | Đăng ký runtime UI extension (`slot`, `entry_url`) |
-| | `PUT /admin/extensions/{id}/toggle` | Bật/tắt extension (`cams` được bảo vệ) |
-| | `DELETE /admin/extensions/{id}` | Xóa extension (`cams` được bảo vệ) |
-| Users & RBAC | `GET /admin/users` | Liệt kê tài khoản |
-| | `POST /admin/users` | Tạo tài khoản (`global_role`: `user`/`admin`/`super_admin`; `status`: `active`/`inactive`/`banned`) |
-| | `PUT /admin/users/{id}` | Cập nhật tài khoản (chống self-lockout & last-super-admin; tự thu hồi phiên khi đổi role/status/password) |
-| | `DELETE /admin/users/{id}` | Xóa tài khoản và thu hồi mọi phiên |
-| Site | `GET /admin/site-settings` · `PUT /admin/site-settings` | Cấu hình `site_name`, `site_tagline`, `maintenance_mode`, `public_nav` |
-| Observability | `GET /admin/event-bus/logs` | Nhật ký event bus gần nhất |
-| | `GET /admin/audit-logs` | Nhật ký thao tác quản trị (MySQL) |
+| Modules | `GET /admin/modules` | Lists modules (hides `secret_key_encrypted`; exposes `secret_key_preview` + `has_secret`) |
+| | `POST /admin/modules` | Creates a module and returns one-time `issued_secret` |
+| | `POST /admin/modules/import-manifest` | Upserts module from `manifest.json` (returns `issued_secret` on create only) |
+| | `GET /admin/modules/health` | Probes `health_url` endpoints and reports latency (`latency_ms`) |
+| | `PUT /admin/modules/{id}` | Updates metadata, `allowed_events`, `allowed_scopes`, `backend_url`, `health_url` |
+| | `PUT /admin/modules/{id}/toggle` | Toggles active status (syncs Redis immediately) |
+| | `PUT /admin/modules/{id}/set-home` / `unset-home` | Assigns or clears the root `/` module |
+| | `POST /admin/modules/{id}/rotate-secret` | Rotates the HMAC secret |
+| | `DELETE /admin/modules/{id}` | Deletes module and removes Redis route/access keys |
+| Extensions | `GET /admin/extensions` | Lists registered extensions |
+| | `POST /admin/extensions` | Registers a runtime UI extension (`slot`, `entry_url`) |
+| | `PUT /admin/extensions/{id}/toggle` | Enables/disables an extension (`cams` is protected) |
+| | `DELETE /admin/extensions/{id}` | Deletes an extension (`cams` is protected) |
+| Users & RBAC | `GET /admin/users` | Lists users |
+| | `POST /admin/users` | Creates user (`global_role`: `user`/`admin`/`super_admin`; `status`: `active`/`inactive`/`banned`) |
+| | `PUT /admin/users/{id}` | Updates user (self-lockout & last-super-admin guards; revokes sessions on role/status/password change) |
+| | `DELETE /admin/users/{id}` | Deletes user and revokes all active sessions |
+| Site | `GET /admin/site-settings` · `PUT /admin/site-settings` | Configures `site_name`, `site_tagline`, `maintenance_mode`, `public_nav` |
+| Observability | `GET /admin/event-bus/logs` | Recent Event Bus log entries |
+| | `GET /admin/audit-logs` | Persistent MySQL admin audit trail |
 
-## 5. Mã lỗi chuẩn thường gặp
+## 5. Common Error Codes
 
-| `error_code` | HTTP | Ý nghĩa |
+| `error_code` | HTTP | Meaning |
 | :--- | :---: | :--- |
-| `AUTH_TOKEN_REQUIRED` | `401` | Thiếu Bearer token hoặc cookie `mos_access_token` |
-| `INVALID_OR_REVOKED_TOKEN` | `401` | JWT sai, hết hạn, đã logout hoặc tài khoản bị thu hồi phiên |
-| `INVALID_REFRESH_TOKEN` | `401` | Refresh token thiếu, hết hạn, đã xoay hoặc bị thu hồi |
-| `CSRF_CHECK_FAILED` | `403` | Mutation dùng cookie nhưng thiếu `X-Requested-With: XMLHttpRequest` và `Origin` không hợp lệ |
-| `INSUFFICIENT_ROLE` | `403` | Tài khoản không đủ quyền `role` |
-| `MISSING_MODULE_ID` / `INVALID_HMAC_SIGNATURE` / `REPLAY_ATTACK_DETECTED` / `REPLAY_NONCE_DETECTED` | `403` | Yêu cầu M2M thất bại kiểm tra Gatekeeper |
-| `RESERVED_CORE_EVENT` / `EVENT_NOT_ALLOWED` / `SCOPE_NOT_ALLOWED` | `403` | Vi phạm ACL Event Bus |
-| `PROTECTED_EXTENSION` | `422` | Cố tình tắt hoặc xóa extension lõi `cams` |
-| `SELF_LOCKOUT_PREVENTED` / `LAST_SUPER_ADMIN` | `422` | Bảo vệ không cho tự khóa hoặc xóa `super_admin` cuối cùng |
-| `MODULE_BACKEND_NOT_FOUND` / `MODULE_BACKEND_UNAVAILABLE` / `MODULE_BACKEND_TIMEOUT` | `404` / `502` / `504` | Lỗi định tuyến hoặc kết nối tới BFF của module |
+| `AUTH_TOKEN_REQUIRED` | `401` | Missing Bearer token or `mos_access_token` cookie |
+| `INVALID_OR_REVOKED_TOKEN` | `401` | Invalid, expired, logged-out, or user-revoked JWT |
+| `INVALID_REFRESH_TOKEN` | `401` | Missing, expired, rotated, or revoked refresh token |
+| `CSRF_CHECK_FAILED` | `403` | Cookie mutation missing `X-Requested-With: XMLHttpRequest` and allowed `Origin` |
+| `INSUFFICIENT_ROLE` | `403` | Account lacks required role |
+| `MISSING_MODULE_ID` / `INVALID_HMAC_SIGNATURE` / `REPLAY_ATTACK_DETECTED` / `REPLAY_NONCE_DETECTED` | `403` | M2M request failed Gatekeeper verification |
+| `RESERVED_CORE_EVENT` / `EVENT_NOT_ALLOWED` / `SCOPE_NOT_ALLOWED` | `403` | Event Bus ACL violation |
+| `PROTECTED_EXTENSION` | `422` | Attempt to disable or delete protected core extension `cams` |
+| `SELF_LOCKOUT_PREVENTED` / `LAST_SUPER_ADMIN` | `422` | Guard preventing self-lockout or removing the final active `super_admin` |
+| `MODULE_BACKEND_NOT_FOUND` / `MODULE_BACKEND_UNAVAILABLE` / `MODULE_BACKEND_TIMEOUT` | `404` / `502` / `504` | Routing or upstream connectivity failure for module BFF |

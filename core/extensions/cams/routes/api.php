@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Route;
 |--------------------------------------------------------------------------
 | CAMS Extension API Routes
 |--------------------------------------------------------------------------
-| Tự động được nạp bởi ExtensionServiceProvider với prefix /api/extensions/cams
+| Automatically loaded by ExtensionServiceProvider under /api/extensions/cams
 */
 
 $rateLimit = max(1, (int) config('modular.cams.login_rate_limit_per_minute', 10));

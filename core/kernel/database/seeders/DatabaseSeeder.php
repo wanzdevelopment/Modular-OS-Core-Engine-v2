@@ -21,7 +21,7 @@ class DatabaseSeeder extends Seeder
                 ['email' => $adminEmail],
                 [
                     'password' => Hash::make($adminPassword),
-                    'display_name' => 'Hạt Nhân Quản Trị',
+                    'display_name' => 'System Administrator',
                     'avatar' => null,
                     'global_role' => 'super_admin',
                     'status' => 'active',

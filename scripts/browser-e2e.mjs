@@ -44,7 +44,7 @@ async function run() {
     assert.equal(new URL(page.url()).pathname, '/', 'Guest / must stay on /');
     assert.equal(await page.locator('.mos-sidebar').count(), 0, 'Guest / must not render admin sidebar');
     const homeText = await page.locator('body').innerText();
-    assert.ok(homeText.includes('Hệ thống đang bảo trì'), 'Guest / must show maintenance heading');
+    assert.ok(homeText.includes('System Under Maintenance'), 'Guest / must show maintenance heading');
     assert.ok(homeText.includes('maintenance'), 'Guest / must show maintenance status badge');
     assert.equal(homeText.includes('Starter Emitter'), false, 'Guest / must not list modules');
     assert.equal(homeText.includes('Manage Registry'), false, 'Guest / must not show Manage Registry');

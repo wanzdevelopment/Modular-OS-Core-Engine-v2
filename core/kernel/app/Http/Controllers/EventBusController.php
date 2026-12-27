@@ -100,7 +100,7 @@ class EventBusController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Sự kiện [{$eventName}] đã được phát tán qua Redis Event Bus.",
+            'message' => "Event [{$eventName}] published via the Redis Event Bus.",
             'event' => $event,
         ], Response::HTTP_CREATED);
     }

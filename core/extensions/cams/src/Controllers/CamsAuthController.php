@@ -130,7 +130,7 @@ class CamsAuthController extends Controller
             $user = User::create([
                 'email' => $superadminEmail,
                 'password' => Hash::make($password),
-                'display_name' => 'Hạt Nhân Quản Trị',
+                'display_name' => 'System Administrator',
                 'avatar' => null,
                 'global_role' => 'super_admin',
                 'status' => 'active',
@@ -140,14 +140,14 @@ class CamsAuthController extends Controller
         if (!$user || !Hash::check($password, $user->password)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Email hoặc mật khẩu không chính xác.',
+                'message' => 'Invalid email or password.',
             ], Response::HTTP_UNAUTHORIZED);
         }
 
         if ($user->status !== 'active') {
             return response()->json([
                 'success' => false,
-                'message' => 'Tài khoản của bạn đã bị khóa hoặc chưa kích hoạt.',
+                'message' => 'Your account is inactive or banned.',
             ], Response::HTTP_FORBIDDEN);
         }
 
@@ -159,7 +159,7 @@ class CamsAuthController extends Controller
 
         $response = response()->json([
             'success' => true,
-            'message' => 'Đăng nhập thành công qua CAMS.',
+            'message' => 'Signed in successfully via CAMS.',
             'token' => $access['token'],
             'expires_in' => $access['expires_in'],
             'user' => $this->formatUser($user),
@@ -254,7 +254,7 @@ class CamsAuthController extends Controller
         return $this->clearAuthCookies(
             response()->json([
                 'success' => true,
-                'message' => 'Đăng xuất thành công. Token đã được thu hồi.',
+                'message' => 'Signed out successfully. Session token revoked.',
             ]),
             $request
         );
@@ -298,7 +298,7 @@ class CamsAuthController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Hồ sơ đã cập nhật và đồng bộ toàn hệ sinh thái.',
+            'message' => 'Profile updated and synchronized across the ecosystem.',
             'user' => $this->formatUser($user),
         ]);
     }
@@ -319,7 +319,7 @@ class CamsAuthController extends Controller
         if (!Hash::check($validated['current_password'], $user->password)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Mật khẩu hiện tại không chính xác.',
+                'message' => 'Current password is incorrect.',
             ], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
@@ -333,7 +333,7 @@ class CamsAuthController extends Controller
 
         $response = response()->json([
             'success' => true,
-            'message' => 'Đã đổi mật khẩu và đăng xuất các phiên khác.',
+            'message' => 'Password updated and all other sessions signed out.',
             'expires_in' => $access['expires_in'],
             'user' => $this->formatUser($user),
         ]);

@@ -43,7 +43,7 @@ class ApiClient {
       }
 
       if (!response.ok) {
-        const error = new Error(data?.message || `HTTP ${response.status}: Yêu cầu thất bại.`);
+        const error = new Error(data?.message || `HTTP ${response.status}: Request failed.`);
         error.status = response.status;
         error.data = data;
         throw error;

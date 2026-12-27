@@ -1,44 +1,44 @@
-# Hướng dẫn phát triển Extension
+# Extension Development Guide
 
-## 1. Phân biệt Extension và Module
+## 1. Extension vs Module
 
-| Tiêu chí | Module | Extension |
+| Aspect | Module | Extension |
 | :--- | :--- | :--- |
-| Mục đích | Tính năng nghiệp vụ độc lập (Blog, CRM, Dashboard...) | Mở rộng năng lực lõi/khung Shell (Auth, Notifications, Banner toàn hệ thống...) |
-| Vị trí | `modules/<id>/` | `core/extensions/<id>/` (Kernel) hoặc URL ESM/iframe (Runtime UI) |
-| Lifecycle backend | Chạy container/BFF riêng, ký HMAC qua Gatekeeper | Tự động nạp trực tiếp vào Laravel Kernel qua `ExtensionServiceProvider` |
-| Bật/tắt | `modules_registry.is_active` | `extensions_registry.is_active` (áp dụng live qua middleware `ext.active:<id>`) |
-| Giao tiếp | Anti-Mesh qua Event Bus | Truy cập trực tiếp service Kernel / `ExtensionSlot` của Host Shell |
+| Purpose | Independent business feature (Blog, CRM, Dashboard...) | Extends core kernel or Host Shell capabilities (Auth, Notifications, global banners...) |
+| Location | `modules/<id>/` | `core/extensions/<id>/` (Kernel) or ESM/iframe URL (Runtime UI) |
+| Backend lifecycle | Separate container/BFF, HMAC-signed via Gatekeeper | Auto-loaded directly into Laravel Kernel by `ExtensionServiceProvider` |
+| Toggle behavior | `modules_registry.is_active` | `extensions_registry.is_active` (live-enforced via `ext.active:<id>` middleware) |
+| Communication | Anti-Mesh via Event Bus | Direct access to Kernel services / Host Shell `ExtensionSlot` |
 
-Có **2 loại Extension** trong ModularOS v2.
+ModularOS v2 supports **2 types of extensions**.
 
 ---
 
-## 2. Loại 1: Core Kernel Extension (`core/extensions/<id>/`)
+## 2. Type 1: Core Kernel Extension (`core/extensions/<id>/`)
 
-Được tự động phát hiện và nạp khi Laravel khởi động bởi [ExtensionServiceProvider.php](../core/kernel/app/Providers/ExtensionServiceProvider.php).
+Automatically discovered and booted by [ExtensionServiceProvider.php](../core/kernel/app/Providers/ExtensionServiceProvider.php).
 
-### Cấu trúc thư mục chuẩn
+### Directory Layout
 ```text
 core/extensions/my-ext/
-├── extension.json                 # Bắt buộc — manifest để auto-discover
-├── database/migrations/           # Tùy chọn — tự động load bởi loadMigrationsFrom()
+├── extension.json                 # Required — auto-discovery manifest
+├── database/migrations/           # Optional — auto-loaded via loadMigrationsFrom()
 ├── routes/
-│   ├── api.php                    # Tùy chọn — prefix mặc định: api/extensions/<id>
-│   └── web.php                    # Tùy chọn — middleware: ['web', 'ext.active:<id>']
-├── src/Controllers/               # Controller PHP
-└── frontend/                      # Component React gắn vào ExtensionSlot
+│   ├── api.php                    # Optional — default prefix: api/extensions/<id>
+│   └── web.php                    # Optional — middleware: ['web', 'ext.active:<id>']
+├── src/Controllers/               # PHP controllers
+└── frontend/                      # React components mounted in ExtensionSlot
 ```
 
 ### `extension.json`
-Mẫu thực tế (tham khảo [cams/extension.json](../core/extensions/cams/extension.json)):
+Example (see [cams/extension.json](../core/extensions/cams/extension.json)):
 
 ```json
 {
   "identifier": "audit-alert",
   "name": "Audit Alert Extension",
   "version": "1.0.0",
-  "description": "Gửi cảnh báo khi phát hiện sự kiện quan trọng.",
+  "description": "Dispatches alerts when critical events occur.",
   "author": "Core Team",
   "routes_prefix": "api/extensions/audit-alert",
   "listeners": {
@@ -48,16 +48,16 @@ Mẫu thực tế (tham khảo [cams/extension.json](../core/extensions/cams/ext
 }
 ```
 
-### Hành vi của `ExtensionServiceProvider`
-1. Tự động `ExtensionRegistry::firstOrCreate(['identifier' => $identifier], ['name' => $name, 'is_active' => true])`.
-2. Tự nạp thư mục `database/migrations/`.
-3. Nếu có `routes/api.php`: gắn prefix `$manifest['routes_prefix'] ?? "api/extensions/{$identifier}"` và middleware **`['api', "ext.active:{$identifier}"]`**. Khi admin tắt extension trong Control Plane, mọi API của extension đó lập tức bị chặn mà không cần restart container.
-4. Nếu có `routes/web.php`: gắn middleware `['web', "ext.active:{$identifier}"]`.
-5. Nếu khai báo `listeners`: đăng ký `Event::listen($eventName, $listenerClass)`.
+### `ExtensionServiceProvider` Behavior
+1. Calls `ExtensionRegistry::firstOrCreate(['identifier' => $identifier], ['name' => $name, 'is_active' => true])`.
+2. Loads `database/migrations/` if present.
+3. For `routes/api.php`: mounts under `$manifest['routes_prefix'] ?? "api/extensions/{$identifier}"` with **`['api', "ext.active:{$identifier}"]`** middleware. Disabling the extension in Control Plane blocks its API immediately without restarting containers.
+4. For `routes/web.php`: attaches `['web', "ext.active:{$identifier}"]`.
+5. For `listeners`: registers each binding with `Event::listen($eventName, $listenerClass)`.
 
-> Lưu ý: Extension `cams` được đánh dấu bảo vệ (`PROTECTED_EXTENSION`) — không thể tắt hoặc xóa qua API quản trị lẫn UI.
+> Note: The `cams` core extension is protected (`PROTECTED_EXTENSION`) and cannot be disabled or deleted via the API or UI.
 
-### Ví dụ `routes/api.php`
+### Example `routes/api.php`
 ```php
 <?php
 
@@ -71,8 +71,8 @@ Route::middleware(['cams.auth'])->group(function () {
 Route::middleware(['cams.auth', 'role:super_admin,admin'])->post('/trigger', [AlertController::class, 'trigger']);
 ```
 
-### Gắn UI tích hợp sẵn vào Host Shell
-Các built-in extension hiện tại (`cams`, `notification-center`) được khai báo trong `SLOT_REGISTRY` của [ExtensionSlot.jsx](../core/frontend-shell/src/core/ExtensionSlot.jsx). Sau khi thêm hoặc sửa extension lõi trong `core/extensions/`, rebuild lại `laravel-core` (và `frontend-shell` nếu sửa UI):
+### Mounting Built-In UI in Host Shell
+Built-in extensions (`cams`, `notification-center`) are mapped in `SLOT_REGISTRY` inside [ExtensionSlot.jsx](../core/frontend-shell/src/core/ExtensionSlot.jsx). After adding or editing a core extension, rebuild:
 
 ```bash
 npm run build:shell
@@ -81,19 +81,19 @@ docker compose up -d --build laravel-core
 
 ---
 
-## 3. Loại 2: Runtime UI Extension (không cần rebuild Host Shell)
+## 3. Type 2: Runtime UI Extension (No Shell Rebuild)
 
-Cho phép gắn widget giao diện động ngay khi hệ thống đang chạy thông qua **Control Plane → Extensions** (hoặc `POST /api/core/admin/extensions`).
+Attach dynamic UI widgets at runtime via **Control Plane → Extensions** (or `POST /api/core/admin/extensions`).
 
-### Các slot hiện có
+### Available Slots
 
-| Slot | Vị trí hiển thị |
+| Slot | Render Location |
 | :--- | :--- |
-| `global-overlay` | Overlay toàn cục trong `App.jsx` (ví dụ: `GlobalLoginModal`, `ProfileModal`) |
-| `header-right` | Phía bên phải thanh top bar của `AdminLayout` (ví dụ: `NotificationBell`) |
-| `workspace-banner` | Banner phía trên nội dung chính trong `AdminLayout` |
+| `global-overlay` | Global overlay mounted in `App.jsx` (e.g., `GlobalLoginModal`, `ProfileModal`) |
+| `header-right` | Right side of the `AdminLayout` top bar (e.g., `NotificationBell`) |
+| `workspace-banner` | Full-width banner above main content in `AdminLayout` |
 
-### Đăng ký qua API
+### Register via API
 ```http
 POST /api/core/admin/extensions
 Authorization: Bearer <super_admin_jwt>
@@ -107,12 +107,12 @@ Content-Type: application/json
 }
 ```
 
-Ràng buộc bảo mật cho `entry_url`:
-- Phải qua kiểm tra `isSafeModuleUrl()` — chỉ chấp nhận đường dẫn cục bộ hoặc origin nằm trong `ALLOWED_MODULE_ORIGINS`.
-- Không được dùng `javascript:`, `data:`, hay path traversal.
+Security constraints on `entry_url`:
+- Validated by `isSafeModuleUrl()` — only local paths or origins listed in `ALLOWED_MODULE_ORIGINS` are accepted.
+- Blocks `javascript:`, `data:`, and path traversal.
 
 ### Contract A: ESM Module (`.mjs` / `.js`)
-[ExtensionSlot.jsx](../core/frontend-shell/src/core/ExtensionSlot.jsx) sẽ `import(/* @vite-ignore */ entryUrl)` và gọi `mod.mount(container, context)`. Hàm trả về (nếu có) được dùng làm cleanup khi unmount hoặc khi extension bị tắt:
+[ExtensionSlot.jsx](../core/frontend-shell/src/core/ExtensionSlot.jsx) loads the module via `import(/* @vite-ignore */ entryUrl)` and calls `mod.mount(container, context)`. Any returned function runs as cleanup on unmount or extension disable:
 
 ```js
 // modules/release-banner/public/widget.mjs
@@ -134,7 +134,7 @@ export function mount(container, { extension, CoreBridge, CoreAuth }) {
     bar.textContent = `[${extension.name}] Event: ${payload?.message || ''}`;
   });
 
-  // Cleanup khi unmount hoặc tắt extension
+  // Cleanup when unmounted or disabled
   return () => {
     window.removeEventListener('MODULAR_OS_AUTH_CHANGED', onAuth);
     offEvent();
@@ -142,15 +142,15 @@ export function mount(container, { extension, CoreBridge, CoreAuth }) {
 }
 ```
 
-Stage widget vào Nginx bằng `npm run build:modules` (và đảm bảo module chứa nó đã được đăng ký active trong `modules_registry` để qua cổng `auth_request`).
+Stage the widget via `npm run build:modules` (and ensure the owning module is registered active in `modules_registry` so it passes Nginx `auth_request`).
 
 ### Contract B: Sandboxed Iframe (`.html`)
-Nếu `entry_url` không kết thúc bằng `.js` / `.mjs`, `ExtensionSlot` sẽ mount bằng `<iframe sandbox="allow-scripts allow-forms allow-popups">`:
-- Cao `48px`, rộng `100%` cho `workspace-banner`.
-- Cao `30px`, rộng `120px` cho các slot khác.
+Any `entry_url` not ending in `.js` / `.mjs` renders inside `<iframe sandbox="allow-scripts allow-forms allow-popups">`:
+- `48px` height, `100%` width for `workspace-banner`.
+- `30px` height, `120px` width for other slots.
 
-## 4. Tài liệu liên quan
+## 4. Related Documentation
 
-- [Kiến trúc hệ thống](architecture.md)
-- [Phát triển Module](module-development.md)
-- [Bảo mật & API Reference](security-and-api.md)
+- [System Architecture](architecture.md)
+- [Module Development](module-development.md)
+- [Security & API Reference](security-and-api.md)

@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Hash;
 
 Artisan::command('modular:health', function () {
     $this->info('Modular-OS Microkernel is operational.');
-})->purpose('Kiểm tra trạng thái Microkernel CLI');
+})->purpose('Check Microkernel CLI status');
 
 Artisan::command('cams:create-admin {email} {--name=Super Admin} {--password=} {--reset}', function () {
     $email = strtolower(trim((string) $this->argument('email')));

@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * CoreAdminController: Quản trị hạt nhân Lõi Microkernel (Modular-OS)
- * Yêu cầu middleware cams.auth + role:super_admin.
+ * CoreAdminController: Microkernel administration API (Modular-OS)
+ * Requires cams.auth + role:super_admin middleware.
  */
 class CoreAdminController extends Controller
 {
@@ -53,33 +53,33 @@ class CoreAdminController extends Controller
     private function validateSafeEntryUrl(string $attribute, mixed $value, Closure $fail): void
     {
         if (!is_string($value) || trim($value) === '') {
-            $fail("Trường {$attribute} không hợp lệ.");
+            $fail("Field {$attribute} is invalid.");
             return;
         }
 
         $url = trim($value);
 
         if (preg_match('/[\x00-\x1F\x7F]/', $url) || str_contains($url, '..') || str_starts_with($url, '//')) {
-            $fail("Đường dẫn {$attribute} chứa ký tự hoặc cấu trúc không an toàn.");
+            $fail("URL {$attribute} contains unsafe characters or structure.");
             return;
         }
 
         if (str_starts_with($url, '/')) {
             if (!preg_match('#^/modules/[a-zA-Z0-9._/\-]+$#', $url)) {
-                $fail("Đường dẫn tương đối {$attribute} phải bắt đầu bằng /modules/ và chỉ chứa ký tự hợp lệ.");
+                $fail("Relative path {$attribute} must start with /modules/ and contain only valid characters.");
             }
             return;
         }
 
         $parts = parse_url($url);
         if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
-            $fail("Đường dẫn {$attribute} không hợp lệ.");
+            $fail("URL {$attribute} is invalid.");
             return;
         }
 
         $scheme = strtolower($parts['scheme']);
         if (!in_array($scheme, ['http', 'https'], true)) {
-            $fail("Scheme [{$scheme}] không được phép trong {$attribute}.");
+            $fail("Scheme [{$scheme}] is not allowed in {$attribute}.");
             return;
         }
 
@@ -87,7 +87,7 @@ class CoreAdminController extends Controller
         $allowedOrigins = config('modular.security.allowed_module_origins', []);
 
         if (!in_array($origin, $allowedOrigins, true)) {
-            $fail("Origin [{$origin}] không nằm trong danh sách ALLOWED_MODULE_ORIGINS.");
+            $fail("Origin [{$origin}] is not listed in ALLOWED_MODULE_ORIGINS.");
         }
     }
 
@@ -275,7 +275,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Module [{$module->name}] đã được đăng ký thành công. Hãy lưu lại khóa bí mật (chỉ hiển thị một lần).",
+            'message' => "Module [{$module->name}] registered successfully. Save the secret key now (shown once).",
             'module' => $module,
             'issued_secret' => $plainSecret,
         ], Response::HTTP_CREATED);
@@ -494,7 +494,7 @@ class CoreAdminController extends Controller
 
         $response = [
             'success' => true,
-            'message' => "Module [{$module->name}] đã được cập nhật.",
+            'message' => "Module [{$module->name}] updated.",
             'module' => $module->fresh(),
         ];
 
@@ -527,7 +527,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Đã xoay khóa bí mật cho module [{$module->name}]. Hãy lưu lại khóa mới ngay.",
+            'message' => "Rotated secret key for module [{$module->name}]. Save the new secret now.",
             'module' => $module,
             'issued_secret' => $newSecret,
         ]);
@@ -553,7 +553,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Module [{$moduleName}] đã được gỡ bỏ khỏi hệ sinh thái.",
+            'message' => "Module [{$moduleName}] removed from the registry.",
         ]);
     }
 
@@ -585,7 +585,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Module [{$module->name}] hiện đang " . ($module->is_active ? 'BẬT' : 'TẮT'),
+            'message' => "Module [{$module->name}] is now " . ($module->is_active ? 'ENABLED' : 'DISABLED') . '.',
             'module' => $module,
         ]);
     }
@@ -600,7 +600,7 @@ class CoreAdminController extends Controller
         if (!$targetModule->is_active) {
             return response()->json([
                 'success' => false,
-                'message' => 'Không thể đặt module đã bị tắt làm Trang chủ.',
+                'message' => 'Cannot set a disabled module as the Default Home page.',
             ], Response::HTTP_BAD_REQUEST);
         }
 
@@ -621,7 +621,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Đã đặt module [{$targetModule->name}] làm Trang chủ mặc định.",
+            'message' => "Set module [{$targetModule->name}] as the Default Home page.",
             'module' => $targetModule,
         ]);
     }
@@ -645,7 +645,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Đã hủy Trang chủ riêng. Hệ thống trở về Cổng tổng Portal Hub.',
+            'message' => 'Default home module unset. Root route now displays the maintenance screen.',
             'module' => $targetModule,
         ]);
     }
@@ -701,7 +701,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Tiện ích lõi [{$extension->name}] đã được đăng ký thành công.",
+            'message' => "Extension [{$extension->name}] registered successfully.",
             'extension' => $extension,
         ], Response::HTTP_CREATED);
     }
@@ -740,7 +740,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Tiện ích [{$extension->name}] hiện đang " . ($extension->is_active ? 'BẬT' : 'TẮT'),
+            'message' => "Extension [{$extension->name}] is now " . ($extension->is_active ? 'ENABLED' : 'DISABLED') . '.',
             'extension' => $extension,
         ]);
     }
@@ -775,7 +775,7 @@ class CoreAdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Tiện ích [{$name}] đã được xóa khỏi Registry.",
+            'message' => "Extension [{$name}] removed from the registry.",
         ]);
     }
 

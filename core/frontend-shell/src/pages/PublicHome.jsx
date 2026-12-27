@@ -30,16 +30,16 @@ export function PublicHome() {
         </div>
 
         <h1 style={{ margin: '0 0 8px', fontSize: '17px', fontWeight: 600, color: 'var(--text-0)' }}>
-          Hệ thống đang bảo trì
+          System Under Maintenance
         </h1>
         <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
-          Hệ thống hiện đang bảo trì. Vui lòng quay lại sau.
+          This site is currently undergoing scheduled maintenance. Please check back later.
         </p>
 
         {isSuperAdmin && (
           <>
             <p style={{ margin: '0 0 16px', fontSize: '12px', color: 'var(--text-2)', lineHeight: 1.5 }}>
-              Chưa có module nào được chọn làm trang chủ (Default Home).
+              No module is currently assigned as the Default Home page.
             </p>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Link to="/admin/registry" className="mos-btn mos-btn-primary mos-btn-sm">

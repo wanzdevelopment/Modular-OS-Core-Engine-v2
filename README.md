@@ -16,15 +16,15 @@ Nginx Gateway (:80) — gzip, CSP, edge rate limits, zero hardcoded module route
 
 ---
 
-## Wiki & Tài liệu Kỹ thuật
+## Wiki & Technical Documentation
 
-Xem mục lục đầy đủ tại [**docs/README.md**](docs/README.md):
-- [Kiến trúc hệ thống](docs/architecture.md) — topology, Anti-Mesh, luồng `/bootstrap`, định tuyến Public/Admin/Maintenance, schema Redis
-- [Phát triển Module](docs/module-development.md) — CLI scaffold, staging 0-config, `manifest.json`, BFF & HMAC, Event ACL
-- [Phát triển Extension](docs/extension-development.md) — Core Kernel Extensions & Runtime UI Extension Slots
-- [Tích hợp CAMS vào Module](docs/cams-integration.md) — HttpOnly cookies, CSRF, BFF headers (`x-modular-user-*`), `web-component`/`federation` vs sandboxed `iframe`
-- [Bảo mật & API Reference](docs/security-and-api.md) — Gatekeeper HMAC, SSE tickets, REST API & mã lỗi
-- [Vận hành & Triển khai Production](docs/operations-and-deployment.md) — Caddy HTTPS, Artisan CLI, kiểm thử & xử lý sự cố
+Full index at [**docs/README.md**](docs/README.md):
+- [System Architecture](docs/architecture.md) — topology, Anti-Mesh, `/bootstrap` flow, Public/Admin/Maintenance routing, Redis schema
+- [Module Development](docs/module-development.md) — CLI scaffold, zero-config staging, `manifest.json`, BFF & HMAC, Event ACLs
+- [Extension Development](docs/extension-development.md) — Core Kernel Extensions & Runtime UI Extension Slots
+- [CAMS Integration Guide](docs/cams-integration.md) — HttpOnly cookies, CSRF, BFF headers (`x-modular-user-*`), `web-component`/`federation` vs sandboxed `iframe`
+- [Security & API Reference](docs/security-and-api.md) — Gatekeeper HMAC, SSE tickets, REST API & error codes
+- [Operations & Production Deployment](docs/operations-and-deployment.md) — Caddy HTTPS, Artisan CLI, verification & troubleshooting
 
 ---
 

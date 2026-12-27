@@ -5,8 +5,8 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Migration: Bảng users hạt nhân của hệ thống (CAMS Core Authentication)
- * Không chứa thông tin nghiệp vụ đặc thù của shop/diễn đàn (như giỏ hàng, điểm thưởng).
+ * Migration: Core users table (CAMS Authentication)
+ * Contains identity fields only; no domain-specific columns (cart, loyalty points, etc.).
  */
 return new class extends Migration
 {
@@ -19,10 +19,10 @@ return new class extends Migration
             $table->string('display_name');
             $table->string('avatar')->nullable();
             
-            // Phân quyền lõi: super_admin (quản trị kernel), admin, user
+            // Core role: super_admin (kernel administration), admin, user
             $table->enum('global_role', ['super_admin', 'admin', 'user'])->default('user');
             
-            // Trạng thái tài khoản: active, inactive, banned
+            // Account status: active, inactive, banned
             $table->enum('status', ['active', 'inactive', 'banned'])->default('active');
             
             $table->timestamp('last_login_at')->nullable();

@@ -40,7 +40,7 @@ class CamsAuthControllerTest extends TestCase
         $response->assertStatus(401)
             ->assertJson([
                 'success' => false,
-                'message' => 'Email hoặc mật khẩu không chính xác.',
+                'message' => 'Invalid email or password.',
             ]);
 
         $this->assertDatabaseMissing('users', [
