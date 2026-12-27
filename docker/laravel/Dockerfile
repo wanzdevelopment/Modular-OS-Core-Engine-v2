@@ -14,6 +14,7 @@ RUN apk add --no-cache \
     && apk del .build-deps
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY --from=ghcr.io/roadrunner-server/roadrunner:2025.1.15 /usr/bin/rr /usr/local/bin/rr
 
 WORKDIR /var/www/html
 
@@ -24,7 +25,6 @@ COPY core/kernel ./
 COPY core/extensions ./core/extensions
 
 RUN composer dump-autoload --optimize --no-dev \
-    && ./vendor/bin/rr get-binary -n -f "2025.*" -l /usr/local/bin \
     && chmod +x /usr/local/bin/rr \
     && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
 
