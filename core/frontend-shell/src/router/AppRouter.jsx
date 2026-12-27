@@ -113,9 +113,7 @@ export function AppRouter() {
           defaultHomeModule ? (
             <DelegatedModuleLayout moduleConfig={defaultHomeModule} />
           ) : (
-            <PublicLayout>
-              <PublicHome />
-            </PublicLayout>
+            <PublicHome />
           )
         }
       />
