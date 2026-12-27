@@ -16,7 +16,22 @@
         }
     }
 
+    @small_api path /api/core/events/ticket /api/core/extensions/cams/login /api/core/extensions/cams/refresh
+    handle @small_api {
+        request_body {
+            max_size 16KB
+        }
+        uri strip_prefix /api/core
+        rewrite * /api{uri}
+        reverse_proxy laravel-core:8000 {
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
     handle_path /api/core/* {
+        request_body {
+            max_size 256KB
+        }
         rewrite * /api{uri}
         reverse_proxy laravel-core:8000 {
             header_up X-Real-IP {remote_host}
@@ -24,6 +39,9 @@
     }
 
     handle /api/modules/* {
+        request_body {
+            max_size 256KB
+        }
         reverse_proxy realtime-gateway:8081 {
             header_up X-Real-IP {remote_host}
         }
@@ -34,6 +52,7 @@
             uri /internal/module-access
             header_up X-Original-URI {uri}
         }
+        header Access-Control-Allow-Origin "*"
         root * /usr/share/nginx/html
         file_server
     }

@@ -70,6 +70,12 @@ class EventBusP1Test extends TestCase
             // Source module must NOT receive its own webhook
             Http::assertNotSent(fn(HttpClientRequest $req) => str_contains($req->url(), 'p1-src-api'));
 
+            // Non-public events MUST NOT be dispatched to external webhooks
+            app(EventBusService::class)->publish('ORDER_SECRET', ['x' => 1], $sourceId, 'user', 1);
+            app(EventBusService::class)->publish('ORDER_ADMIN', ['x' => 2], $sourceId, 'admin');
+            Http::assertNotSent(fn(HttpClientRequest $req) => ($req->header('X-Event-Name')[0] ?? '') === 'ORDER_SECRET');
+            Http::assertNotSent(fn(HttpClientRequest $req) => ($req->header('X-Event-Name')[0] ?? '') === 'ORDER_ADMIN');
+
             // Subscriber must receive a properly signed canonical HMAC-SHA256 webhook
             Http::assertSent(function (HttpClientRequest $req) use ($secret) {
                 if (!str_contains($req->url(), 'p1-sub-api')) {

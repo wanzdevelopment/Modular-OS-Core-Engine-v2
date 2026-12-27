@@ -23,7 +23,7 @@ export function PublicHome() {
   const isSuperAdmin = user?.globalRole === 'super_admin';
 
   return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>
+    <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>
       <div className="mos-panel" style={{ maxWidth: '460px', width: '100%', padding: '24px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
           <strong style={{ fontSize: '15px', color: 'var(--text-0)' }}>{site?.site_name || 'ModularOS'}</strong>
@@ -53,7 +53,7 @@ export function PublicHome() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

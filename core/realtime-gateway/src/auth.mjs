@@ -10,7 +10,11 @@ export function parseCookie(cookieHeader, name) {
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     if (key === name) {
-      return decodeURIComponent(part.slice(eq + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return '';
+      }
     }
   }
   return '';
@@ -38,8 +42,8 @@ export function verifyJwt(token, secret, expectedIssuer = 'modular-os-kernel') {
 
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
     const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp === 'number' && payload.exp <= nowSec) return null;
-    if (expectedIssuer && payload.iss && payload.iss !== expectedIssuer) return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
+    if (expectedIssuer && payload.iss !== expectedIssuer) return null;
 
     return payload;
   } catch {

@@ -501,11 +501,11 @@ export function UserFormModal({ mode, form, setForm, loading, onSubmit, onClose 
           </div>
 
           <div>
-            <label className="mos-label">{isEdit ? 'Reset Password (optional, min 8)' : 'Password (min 8)'}</label>
+            <label className="mos-label">{isEdit ? 'Reset Password (optional, min 10)' : 'Password (min 10)'}</label>
             <input
               type="password"
               required={!isEdit}
-              minLength={8}
+              minLength={10}
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               className="mos-input"

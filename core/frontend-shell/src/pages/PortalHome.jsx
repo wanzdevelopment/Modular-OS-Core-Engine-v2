@@ -16,15 +16,17 @@ const FILTERS = [
 export function PortalHome({ modules = [], defaultHomeModule = null, onRefresh }) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
+  const [actionError, setActionError] = useState('');
   const { activeExtensions } = useBootstrap();
   const isSuperAdmin = CoreAuth.getUser()?.globalRole === 'super_admin';
 
   const handleUnsetHome = async (id) => {
+    setActionError('');
     try {
       await api.put(`/admin/modules/${id}/unset-home`);
       onRefresh?.();
     } catch (err) {
-      alert('Error: ' + err.message);
+      setActionError(err.message || 'Failed to unset default home.');
     }
   };
 
@@ -64,7 +66,7 @@ export function PortalHome({ modules = [], defaultHomeModule = null, onRefresh }
         </div>
         <div className="mos-metric">
           <span className="mos-metric-label">Default Home</span>
-          <span className="mos-metric-value">{defaultHomeModule ? defaultHomeModule.module_id : 'portal-hub'}</span>
+          <span className="mos-metric-value">{defaultHomeModule ? defaultHomeModule.module_id : 'maintenance'}</span>
         </div>
         <div className="mos-metric">
           <span className="mos-metric-label">Auth Required</span>
@@ -75,6 +77,13 @@ export function PortalHome({ modules = [], defaultHomeModule = null, onRefresh }
           <span className="mos-metric-value">{activeExtensions.size}</span>
         </div>
       </div>
+
+      {actionError && (
+        <div className="mos-callout is-err" role="alert">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="mos-btn mos-btn-ghost mos-btn-sm">Dismiss</button>
+        </div>
+      )}
 
       {defaultHomeModule && (
         <div className="mos-callout is-accent">

@@ -240,13 +240,27 @@ class CamsAuthController extends Controller
      */
     public function logout(Request $request)
     {
-        $token = (string) $request->attributes->get('cams_token', '');
-        if ($token !== '') {
-            $this->jwt->revoke($token);
+        $accessName = (string) config('modular.cookies.access_name', 'mos_access_token');
+        $refreshName = (string) config('modular.cookies.refresh_name', 'mos_refresh_token');
+
+        $authHeader = $request->header('Authorization');
+        $bearerToken = ($authHeader && str_starts_with($authHeader, 'Bearer ')) ? trim(substr($authHeader, 7)) : '';
+        $accessCookie = (string) $request->cookie($accessName, '');
+        $refreshCookie = (string) $request->cookie($refreshName, '');
+
+        if ($bearerToken === '' && ($accessCookie !== '' || $refreshCookie !== '') && !CamsAuthMiddleware::passesCsrfCheck($request)) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'CSRF_CHECK_FAILED',
+                'message' => 'CSRF validation failed.',
+            ], Response::HTTP_FORBIDDEN);
         }
 
-        $refreshName = (string) config('modular.cookies.refresh_name', 'mos_refresh_token');
-        $refreshCookie = (string) $request->cookie($refreshName, '');
+        $tokenToRevoke = $bearerToken !== '' ? $bearerToken : $accessCookie;
+        if ($tokenToRevoke !== '') {
+            $this->jwt->revoke($tokenToRevoke);
+        }
+
         if ($refreshCookie !== '') {
             $this->jwt->revokeRefreshToken($refreshCookie);
         }
@@ -293,7 +307,9 @@ class CamsAuthController extends Controller
                 'avatar' => $user->avatar,
                 'global_role' => $user->global_role,
             ],
-            'cams'
+            'cams',
+            'user',
+            $user->id
         );
 
         return response()->json([

@@ -38,6 +38,14 @@ async function run() {
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
+    const corsErrors = [];
+    const pageErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' && /CORS|Access-Control-Allow-Origin/i.test(msg.text())) {
+        corsErrors.push(msg.text());
+      }
+    });
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
 
     // 1. Guest at / without a default home module sees the standalone maintenance screen
     await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
@@ -70,6 +78,10 @@ async function run() {
     assert.equal(await page.locator('header').count(), 0, 'Guest /m/starter-emitter must not render Host Shell header');
     const guestBox = await page.locator('iframe').first().boundingBox();
     assert.ok(guestBox && guestBox.x === 0 && guestBox.y === 0, `Guest module iframe must start at (0,0), got ${JSON.stringify(guestBox)}`);
+    const iframeBody = page.frameLocator('iframe').locator('body');
+    await iframeBody.waitFor({ state: 'visible', timeout: 10000 });
+    const iframeText = await iframeBody.innerText();
+    assert.ok(iframeText.includes('starter-emitter'), `Expected starter-emitter UI inside sandboxed iframe, got: ${iframeText.slice(0, 120)}`);
 
     // 4. Sign in as super_admin via /admin gate -> verify Control Plane, Hub, reload persistence, and logout
     await page.goto(`${BASE_URL}/admin`, { waitUntil: 'networkidle' });
@@ -79,6 +91,8 @@ async function run() {
 
     await page.locator('.mos-sidebar').waitFor({ state: 'visible', timeout: 10000 });
     assert.ok((await page.locator('body').innerText()).includes('Control Plane'), 'Authenticated admin must see Control Plane');
+    const activeTabText = (await page.locator('.mos-tab.is-active').innerText()).trim();
+    assert.ok(activeTabText.startsWith('Modules'), `super_admin /admin must default to Modules tab, got: ${activeTabText}`);
 
     await page.locator('button[aria-label="Account settings"]').click();
     await page.locator('#profile-display-name').waitFor({ state: 'visible', timeout: 5000 });
@@ -104,7 +118,9 @@ async function run() {
     await page.locator('#admin-gate-email').waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await page.locator('.mos-sidebar').count(), 0, 'Admin sidebar must disappear immediately after sign out');
 
-    console.log('[browser-e2e] PASS: Public isolation, /admin gate, cookie persistence, and logout verified.');
+    assert.equal(corsErrors.length, 0, `Unexpected CORS console errors: ${corsErrors.join(' | ')}`);
+    assert.equal(pageErrors.length, 0, `Unexpected uncaught page errors: ${pageErrors.join(' | ')}`);
+    console.log('[browser-e2e] PASS: Public isolation, iframe render, /admin gate, cookie persistence, and logout verified.');
   } finally {
     await browser.close();
   }

@@ -6,6 +6,8 @@ const MODULE_PROXY_RE = /^\/api\/modules\/([a-z0-9][a-z0-9\-_]*)(\/.*)?$/;
 const MODULE_ASSET_RE = /^\/modules\/([a-z0-9][a-z0-9\-_]*)(?:\/|$)/;
 const BACKEND_REDIS_PREFIX = 'module:backend:';
 const ACCESS_REDIS_PREFIX = 'module:access:';
+const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 64 });
+const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
 const HOP_BY_HOP_HEADERS = new Set([
   'host',
   'connection',
@@ -259,11 +261,12 @@ export async function proxyModuleRequest(
   }
 
   const transport = targetUrl.protocol === 'https:' ? https : http;
+  const agent = targetUrl.protocol === 'https:' ? httpsAgent : httpAgent;
 
   await new Promise((resolve) => {
     const proxyReq = transport.request(
       targetUrl,
-      { method: req.method, headers, timeout: timeoutMs },
+      { method: req.method, headers, timeout: timeoutMs, agent },
       (proxyRes) => {
         res.writeHead(proxyRes.statusCode || 502, filterHeaders(proxyRes.headers));
         proxyRes.pipe(res);

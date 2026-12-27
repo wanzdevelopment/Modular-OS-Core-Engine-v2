@@ -306,4 +306,79 @@ class CamsAuthControllerTest extends TestCase
 
         $user->delete();
     }
+
+    public function test_logout_with_only_refresh_cookie_enforces_csrf_and_revokes_family(): void
+    {
+        $user = User::create([
+            'email' => 'testuser@modular-os.internal',
+            'password' => Hash::make('OldStrongPass123!'),
+            'display_name' => 'Refresh Only Tester',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        try {
+            $refresh = app(JwtTokenService::class)->issueRefreshToken($user, null, '127.0.0.1');
+
+            // Without CSRF header/origin -> 403
+            $this->call(
+                'POST',
+                '/api/extensions/cams/logout',
+                [],
+                ['mos_refresh_token' => $refresh['token']],
+                [],
+                ['HTTP_ACCEPT' => 'application/json']
+            )->assertStatus(403)
+                ->assertJson(['error_code' => 'CSRF_CHECK_FAILED']);
+
+            // With CSRF header and NO access token -> 200 and refresh family revoked
+            $logout = $this->call(
+                'POST',
+                '/api/extensions/cams/logout',
+                [],
+                ['mos_refresh_token' => $refresh['token']],
+                [],
+                ['HTTP_ACCEPT' => 'application/json', 'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']
+            );
+            $logout->assertStatus(200);
+
+            // Subsequent refresh MUST fail with 401
+            $this->call(
+                'POST',
+                '/api/extensions/cams/refresh',
+                [],
+                ['mos_refresh_token' => $refresh['token']],
+                [],
+                ['HTTP_ACCEPT' => 'application/json', 'HTTP_X_REQUESTED_WITH' => 'XMLHttpRequest']
+            )->assertStatus(401);
+        } finally {
+            $user->delete();
+        }
+    }
+
+    public function test_update_profile_publishes_user_scoped_event(): void
+    {
+        $user = User::create([
+            'email' => 'testuser@modular-os.internal',
+            'password' => Hash::make('OldStrongPass123!'),
+            'display_name' => 'Scoped Tester',
+            'global_role' => 'super_admin',
+            'status' => 'active',
+        ]);
+
+        try {
+            $token = app(JwtTokenService::class)->issue($user)['token'];
+            $this->withHeader('Authorization', 'Bearer ' . $token)
+                ->postJson('/api/extensions/cams/profile/update', ['displayName' => 'Scoped Updated'])
+                ->assertStatus(200);
+
+            $recent = app(\App\Services\EventBusService::class)->getRecentEvents(10);
+            $ev = collect($recent)->firstWhere('event', 'USER_PROFILE_UPDATED');
+            $this->assertNotNull($ev);
+            $this->assertSame('user', $ev['scope']);
+            $this->assertSame($user->id, $ev['target_user_id']);
+        } finally {
+            $user->delete();
+        }
+    }
 }

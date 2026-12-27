@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ModuleRegistry;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -78,6 +79,11 @@ class EventBusService
 
     protected function dispatchWebhooks(array $eventData, string $sourceModuleId): void
     {
+        // Never leak private user/admin events to external module webhooks.
+        if (($eventData['scope'] ?? 'public') !== 'public') {
+            return;
+        }
+
         try {
             $subscribers = ModuleRegistry::active()
                 ->whereNotNull('webhook_url')
@@ -89,6 +95,7 @@ class EventBusService
 
         $eventName = (string) ($eventData['event'] ?? '');
         $body = json_encode($eventData);
+        $targets = [];
 
         foreach ($subscribers as $module) {
             if (!$module->subscribesToEvent($eventName)) {
@@ -113,23 +120,43 @@ class EventBusService
             $canonical = "POST\n{$path}\n{$timestamp}\n{$nonce}\n{$body}";
             $signature = hash_hmac('sha256', $canonical, $secret);
 
-            try {
-                Http::withoutRedirecting()
+            $targets[] = [
+                'module_id' => $module->module_id,
+                'url' => $url,
+                'headers' => [
+                    'Content-Type' => 'application/json',
+                    'X-Module-ID' => 'core-kernel',
+                    'X-Timestamp' => $timestamp,
+                    'X-Nonce' => $nonce,
+                    'X-HMAC-Signature' => $signature,
+                    'X-Event-ID' => (string) ($eventData['id'] ?? ''),
+                    'X-Event-Name' => $eventName,
+                ],
+            ];
+        }
+
+        if (empty($targets)) {
+            return;
+        }
+
+        // shortcut: concurrent in-process Http::pool(); move to a dedicated Redis queue worker if webhook fan-out grows past ~10 subscribers per event.
+        $responses = Http::pool(static function (Pool $pool) use ($targets, $body) {
+            $calls = [];
+            foreach ($targets as $target) {
+                $calls[$target['module_id']] = $pool->as($target['module_id'])
+                    ->withoutRedirecting()
                     ->timeout(2)
                     ->connectTimeout(1)
-                    ->withHeaders([
-                        'Content-Type' => 'application/json',
-                        'X-Module-ID' => 'core-kernel',
-                        'X-Timestamp' => $timestamp,
-                        'X-Nonce' => $nonce,
-                        'X-HMAC-Signature' => $signature,
-                        'X-Event-ID' => (string) ($eventData['id'] ?? ''),
-                        'X-Event-Name' => $eventName,
-                    ])
+                    ->withHeaders($target['headers'])
                     ->withBody($body, 'application/json')
-                    ->post($url);
-            } catch (\Throwable $e) {
-                Log::warning("Webhook delivery failed for [{$module->module_id}] ({$eventName}): " . $e->getMessage());
+                    ->post($target['url']);
+            }
+            return $calls;
+        });
+
+        foreach ($responses as $moduleId => $resp) {
+            if ($resp instanceof \Throwable) {
+                Log::warning("Webhook delivery failed for [{$moduleId}] ({$eventName}): " . $resp->getMessage());
             }
         }
     }

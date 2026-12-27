@@ -87,6 +87,24 @@ class WebsiteEngineTest extends TestCase
             ->assertStatus(422)
             ->assertJson(['error_code' => 'SELF_LOCKOUT_PREVENTED']);
 
+        $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->postJson('/api/admin/users', [
+                'email' => 'WE-ADMIN@modular-os.internal',
+                'password' => 'StrongPass123!',
+                'display_name' => 'Duplicate Uppercase',
+                'global_role' => 'user',
+            ])
+            ->assertStatus(422);
+
+        $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
+            ->postJson('/api/admin/users', [
+                'email' => 'we-short@modular-os.internal',
+                'password' => 'Short123',
+                'display_name' => 'Short Pass',
+                'global_role' => 'user',
+            ])
+            ->assertStatus(422);
+
         // Create -> Update -> Delete user
         $createRes = $this->withHeader('Authorization', 'Bearer ' . $this->adminToken)
             ->postJson('/api/admin/users', [

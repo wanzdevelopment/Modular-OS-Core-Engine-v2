@@ -132,14 +132,15 @@ async function authenticateStreamRequest(req, urlObj) {
     return { ok: false, status: 401, error_code: 'INVALID_OR_MISSING_TOKEN' };
   }
   const user = verifyJwt(auth.slice(7).trim(), JWT_SECRET, JWT_ISSUER);
-  if (!user) {
+  if (!user || user.typ === 'module_access') {
     return { ok: false, status: 401, error_code: 'INVALID_OR_MISSING_TOKEN' };
   }
   return { ok: true, user };
 }
 
 const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url || '/', 'http://localhost');
+  try {
+    const urlObj = new URL(req.url || '/', 'http://localhost');
 
   if (req.method === 'GET' && urlObj.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -243,6 +244,15 @@ const server = http.createServer(async (req, res) => {
 
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ success: false, message: 'Not found' }));
+  } catch (err) {
+    console.error('[realtime-gateway] Unhandled request error:', err?.message || err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+    }
+    if (!res.writableEnded && !res.destroyed) {
+      res.end(JSON.stringify({ success: false, error_code: 'INTERNAL_GATEWAY_ERROR' }));
+    }
+  }
 });
 
 server.listen(PORT, '0.0.0.0', () => {

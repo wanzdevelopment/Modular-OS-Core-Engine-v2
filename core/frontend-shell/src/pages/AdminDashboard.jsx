@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CoreAuth, CoreBridge } from '@modular-os/bridge';
 import { Activity, CheckCircle2, Globe, Layers, Puzzle, RefreshCw, Users, XCircle } from 'lucide-react';
@@ -66,6 +66,20 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const feedbackTimerRef = useRef(null);
+
+  const showFeedback = useCallback((type, message, ms = 4000) => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    setFeedback({ type, message });
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedback(null);
+      feedbackTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  useEffect(() => () => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+  }, []);
 
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -91,7 +105,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
   const isSuperAdmin = user?.globalRole === 'super_admin';
   const isOperator = isSuperAdmin || user?.globalRole === 'admin';
-  const activeTab = isSuperAdmin && VALID_TABS.has(paramTab) ? paramTab : 'health';
+  const activeTab = isSuperAdmin ? (VALID_TABS.has(paramTab) ? paramTab : 'modules') : 'health';
 
   const fetchAllData = useCallback(async () => {
     setIsRefreshing(true);
@@ -152,8 +166,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   }, [isOperator, activeTab, fetchAllData]);
 
   const notifyChange = (message) => {
-    setFeedback({ type: 'success', message });
-    setTimeout(() => setFeedback(null), 4000);
+    showFeedback('success', message, 4000);
     fetchAllData();
     onGlobalRefresh?.();
   };
@@ -163,8 +176,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     try {
       await fn();
     } catch (err) {
-      setFeedback({ type: 'error', message: err.message });
-      setTimeout(() => setFeedback(null), 5000);
+      showFeedback('error', err.message, 5000);
     } finally {
       setActionLoading(null);
     }
@@ -172,7 +184,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
   const copyToClipboard = (text, fieldName) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText(text)?.catch(() => {});
     setCopiedField(fieldName);
     setTimeout(() => setCopiedField(null), 2000);
   };
@@ -362,16 +374,20 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       </div>
 
       <div className="mos-telemetry-bar">
+        {isSuperAdmin && (
+          <>
+            <div className="mos-metric">
+              <span className="mos-metric-label">Modules</span>
+              <span className="mos-metric-value">{activeModules}/{modules.length}</span>
+            </div>
+            <div className="mos-metric">
+              <span className="mos-metric-label">Extensions</span>
+              <span className="mos-metric-value">{activeExtensions}/{extensions.length}</span>
+            </div>
+          </>
+        )}
         <div className="mos-metric">
-          <span className="mos-metric-label">Modules</span>
-          <span className="mos-metric-value">{activeModules}/{modules.length}</span>
-        </div>
-        <div className="mos-metric">
-          <span className="mos-metric-label">Extensions</span>
-          <span className="mos-metric-value">{activeExtensions}/{extensions.length}</span>
-        </div>
-        <div className="mos-metric">
-          <span className="mos-metric-label">MySQL</span>
+          <span className="mos-metric-label">{healthStatus?.database_driver ? healthStatus.database_driver.toUpperCase() : 'Database'}</span>
           <span className={`mos-status ${dbOk ? 'is-ok' : 'is-warn'}`}>
             <span className="mos-status-dot" />
             {healthStatus?.database || 'checking'}

@@ -11,6 +11,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -174,8 +175,17 @@ class CoreAdminController extends Controller
             ? (string) $validated['secret_key']
             : $this->generateModuleSecret();
 
-        $module = DB::transaction(function () use ($validated, $url, $plainSecret) {
-            if (!empty($validated['is_default_home'])) {
+        $isActive = $validated['is_active'] ?? true;
+        $isDefaultHome = $validated['is_default_home'] ?? false;
+        if (!$isActive && $isDefaultHome) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot set a disabled module as the Default Home page.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $module = DB::transaction(function () use ($validated, $url, $plainSecret, $isActive, $isDefaultHome) {
+            if ($isDefaultHome) {
                 ModuleRegistry::query()->update(['is_default_home' => false]);
             }
 
@@ -190,8 +200,8 @@ class CoreAdminController extends Controller
                 'secret_key_encrypted' => $plainSecret,
                 'secret_key_preview' => $this->makeSecretPreview($plainSecret),
                 'requires_auth' => $validated['requires_auth'] ?? false,
-                'is_active' => $validated['is_active'] ?? true,
-                'is_default_home' => $validated['is_default_home'] ?? false,
+                'is_active' => $isActive,
+                'is_default_home' => $isDefaultHome,
                 'allowed_events' => array_key_exists('allowed_events', $validated) ? $validated['allowed_events'] : null,
                 'allowed_scopes' => array_key_exists('allowed_scopes', $validated) ? $validated['allowed_scopes'] : null,
                 'subscribed_events' => array_key_exists('subscribed_events', $validated) ? $validated['subscribed_events'] : null,
@@ -205,12 +215,11 @@ class CoreAdminController extends Controller
 
         $this->eventBus->publish(
             'MODULE_REGISTERED',
-            [
-                'module_id' => $module->module_id,
-                'name' => $module->name,
-                'url' => $module->url,
-            ],
-            'core-admin'
+            $module->requires_auth
+                ? ['module_id' => $module->module_id, 'name' => $module->name]
+                : ['module_id' => $module->module_id, 'name' => $module->name, 'url' => $module->url],
+            'core-admin',
+            $module->requires_auth ? 'admin' : 'public'
         );
 
         return response()->json([
@@ -308,12 +317,11 @@ class CoreAdminController extends Controller
         AuditLog::record($request, 'module.imported', 'module', $module->module_id, ['mode' => 'created']);
         $this->eventBus->publish(
             'MODULE_REGISTERED',
-            [
-                'module_id' => $module->module_id,
-                'name' => $module->name,
-                'url' => $module->url,
-            ],
-            'core-admin'
+            $module->requires_auth
+                ? ['module_id' => $module->module_id, 'name' => $module->name]
+                : ['module_id' => $module->module_id, 'name' => $module->name, 'url' => $module->url],
+            'core-admin',
+            $module->requires_auth ? 'admin' : 'public'
         );
 
         return response()->json([
@@ -333,8 +341,9 @@ class CoreAdminController extends Controller
     {
         $modules = ModuleRegistry::orderBy('id', 'asc')->get();
         $results = [];
+        $probeIndexes = [];
 
-        foreach ($modules as $m) {
+        foreach ($modules as $idx => $m) {
             $entry = [
                 'module_id' => $m->module_id,
                 'name' => $m->name,
@@ -354,32 +363,48 @@ class CoreAdminController extends Controller
                     $entry['status'] = 'unhealthy';
                     $entry['error'] = "Blocked URL: {$ssrfError}";
                 } else {
-                    $start = hrtime(true);
-                    try {
-                        $resp = Http::withoutRedirecting()
-                            ->timeout(2)
-                            ->connectTimeout(1)
-                            ->withOptions(['curl' => [CURLOPT_MAXFILESIZE => 65536]])
-                            ->acceptJson()
-                            ->get((string) $m->health_url);
-                        $entry['latency_ms'] = (int) round((hrtime(true) - $start) / 1_000_000);
-                        $entry['http_status'] = $resp->status();
-                        $entry['status'] = $resp->successful() ? 'healthy' : 'unhealthy';
-                    } catch (\Throwable $e) {
-                        $entry['latency_ms'] = (int) round((hrtime(true) - $start) / 1_000_000);
-                        $entry['status'] = 'unhealthy';
-                        $entry['error'] = substr($e->getMessage(), 0, 120);
-                    }
+                    $probeIndexes[$m->module_id] = $idx;
                 }
             }
 
-            $results[] = $entry;
+            $results[$idx] = $entry;
+        }
+
+        if (!empty($probeIndexes)) {
+            $start = hrtime(true);
+            $responses = Http::pool(static function (Pool $pool) use ($modules, $probeIndexes) {
+                $calls = [];
+                foreach ($probeIndexes as $moduleId => $idx) {
+                    $calls[$moduleId] = $pool->as($moduleId)
+                        ->withoutRedirecting()
+                        ->timeout(2)
+                        ->connectTimeout(1)
+                        ->withOptions(['curl' => [CURLOPT_MAXFILESIZE => 65536]])
+                        ->acceptJson()
+                        ->get((string) $modules[$idx]->health_url);
+                }
+                return $calls;
+            });
+            $elapsedMs = (int) round((hrtime(true) - $start) / 1_000_000);
+
+            foreach ($probeIndexes as $moduleId => $idx) {
+                $resp = $responses[$moduleId] ?? null;
+                if ($resp instanceof \Throwable || $resp === null) {
+                    $results[$idx]['latency_ms'] = $elapsedMs;
+                    $results[$idx]['status'] = 'unhealthy';
+                    $results[$idx]['error'] = $resp instanceof \Throwable ? substr($resp->getMessage(), 0, 120) : 'No response';
+                } else {
+                    $results[$idx]['latency_ms'] = $elapsedMs;
+                    $results[$idx]['http_status'] = $resp->status();
+                    $results[$idx]['status'] = $resp->successful() ? 'healthy' : 'unhealthy';
+                }
+            }
         }
 
         return response()->json([
             'success' => true,
             'probed_at' => now()->toIso8601String(),
-            'modules' => $results,
+            'modules' => array_values($results),
         ]);
     }
 
@@ -439,6 +464,10 @@ class CoreAdminController extends Controller
             $issuedSecret = (string) $validated['secret_key'];
             $updates['secret_key_encrypted'] = $issuedSecret;
             $updates['secret_key_preview'] = $this->makeSecretPreview($issuedSecret);
+        }
+
+        if (array_key_exists('is_active', $updates) && !$updates['is_active']) {
+            $updates['is_default_home'] = false;
         }
 
         $module->update($updates);

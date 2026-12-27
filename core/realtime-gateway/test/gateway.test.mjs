@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHmac } from 'node:crypto';
 import { createCommandAdapter } from '../src/redis.mjs';
-import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from '../src/auth.mjs';
+import { canReceiveEvent, isTokenRevoked, parseCookie, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from '../src/auth.mjs';
 import { checkModuleAssetAccess, parseModuleAssetId, parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
 import { formatSseEvent, replayMissedEvents } from '../src/stream.mjs';
 
@@ -57,6 +57,13 @@ test('verifyJwt validates signature, expiry, and issuer', () => {
   assert.equal(verifyJwt(good, 'wrong_secret_value_at_least_32_characters', 'modular-os-kernel'), null);
   assert.equal(verifyJwt(makeToken({ sub: '7', iss: 'other', exp: future }), SECRET, 'modular-os-kernel'), null);
   assert.equal(verifyJwt(makeToken({ sub: '7', iss: 'modular-os-kernel', exp: 100 }), SECRET, 'modular-os-kernel'), null);
+  assert.equal(verifyJwt(makeToken({ sub: '7', iss: 'modular-os-kernel' }), SECRET, 'modular-os-kernel'), null);
+  assert.equal(verifyJwt(makeToken({ sub: '7', exp: future }), SECRET, 'modular-os-kernel'), null);
+});
+
+test('parseCookie handles malformed percent-encoding without throwing', () => {
+  assert.equal(parseCookie('mos_access_token=%E0%A4%A', 'mos_access_token'), '');
+  assert.equal(parseCookie('mos_access_token=abc%20def; other=1', 'mos_access_token'), 'abc def');
 });
 
 test('canReceiveEvent enforces public, admin, and user scopes', () => {

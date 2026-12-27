@@ -139,39 +139,41 @@ class JwtTokenService
             return null;
         }
 
-        $record = RefreshToken::where('token_hash', hash('sha256', $plainToken))->first();
-        if (!$record) {
-            return null;
-        }
+        $hash = hash('sha256', $plainToken);
 
-        if ($record->rotated_at !== null || $record->revoked_at !== null) {
-            RefreshToken::where('family_id', $record->family_id)
-                ->whereNull('revoked_at')
-                ->update(['revoked_at' => now()]);
-            $this->revokeAllForUser($record->user_id);
-            Log::warning('CAMS Security Alert: Refresh token reuse detected; revoked family and active sessions.', [
-                'user_id' => $record->user_id,
-                'family_id' => $record->family_id,
-                'ip' => $ip,
-            ]);
-            return null;
-        }
+        return DB::transaction(function () use ($hash, $ip): ?array {
+            $record = RefreshToken::where('token_hash', $hash)->lockForUpdate()->first();
+            if (!$record) {
+                return null;
+            }
 
-        if ($record->expires_at->isPast()) {
-            $record->revoked_at = now();
-            $record->save();
-            return null;
-        }
+            if ($record->rotated_at !== null || $record->revoked_at !== null) {
+                RefreshToken::where('family_id', $record->family_id)
+                    ->whereNull('revoked_at')
+                    ->update(['revoked_at' => now()]);
+                $this->revokeAllForUser($record->user_id);
+                Log::warning('CAMS Security Alert: Refresh token reuse detected; revoked family and active sessions.', [
+                    'user_id' => $record->user_id,
+                    'family_id' => $record->family_id,
+                    'ip' => $ip,
+                ]);
+                return null;
+            }
 
-        $user = User::where('id', $record->user_id)->where('status', 'active')->first();
-        if (!$user) {
-            RefreshToken::where('family_id', $record->family_id)
-                ->whereNull('revoked_at')
-                ->update(['revoked_at' => now()]);
-            return null;
-        }
+            if ($record->expires_at->isPast()) {
+                $record->revoked_at = now();
+                $record->save();
+                return null;
+            }
 
-        return DB::transaction(function () use ($record, $user, $ip): array {
+            $user = User::where('id', $record->user_id)->where('status', 'active')->first();
+            if (!$user) {
+                RefreshToken::where('family_id', $record->family_id)
+                    ->whereNull('revoked_at')
+                    ->update(['revoked_at' => now()]);
+                return null;
+            }
+
             $record->rotated_at = now();
             $record->save();
 

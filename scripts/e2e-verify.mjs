@@ -144,6 +144,33 @@ async function run() {
   });
   assert.equal(familyCheckRes.status, 401, 'Entire refresh token family must be revoked after reuse');
 
+  // Logout using ONLY refresh cookie (simulating expired access cookie) must revoke refresh family
+  const refreshOnlyLogin = await fetch(`${BASE_URL}/api/core/extensions/cams/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+  });
+  const refreshOnlyCookie = getCookieValue(refreshOnlyLogin, 'mos_refresh_token');
+  assert.ok(refreshOnlyCookie, 'Expected refresh cookie for refresh-only logout check');
+  const refreshOnlyLogout = await fetch(`${BASE_URL}/api/core/extensions/cams/logout`, {
+    method: 'POST',
+    headers: {
+      Cookie: `mos_refresh_token=${refreshOnlyCookie}`,
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+    },
+  });
+  assert.equal(refreshOnlyLogout.status, 200, 'Logout with only refresh cookie must succeed');
+  const postRefreshOnlyLogout = await fetch(`${BASE_URL}/api/core/extensions/cams/refresh`, {
+    method: 'POST',
+    headers: {
+      Cookie: `mos_refresh_token=${refreshOnlyCookie}`,
+      'X-Requested-With': 'XMLHttpRequest',
+      Accept: 'application/json',
+    },
+  });
+  assert.equal(postRefreshOnlyLogout.status, 401, 'Refresh after refresh-only logout must fail');
+
   // Fresh login for remaining E2E checks
   const loginRes = await fetch(`${BASE_URL}/api/core/extensions/cams/login`, {
     method: 'POST',
@@ -269,9 +296,20 @@ async function run() {
   })).json();
   assert.equal(notifAfter.unread_count, 0, 'Expected unread_count === 0 after read-all');
 
-  // 4. Verify ?token= query param is rejected, then issue a single-use SSE ticket
+  // 4. Verify ?token= query param and scoped module_access JWT are rejected on SSE stream, then issue a single-use SSE ticket
   const queryTokenSse = await fetch(`${BASE_URL}/api/core/events/stream?token=${encodeURIComponent(token)}`);
   assert.equal(queryTokenSse.status, 401, 'SSE stream must reject JWT in query string');
+
+  const modTokRes = await fetch(`${BASE_URL}/api/core/modules/starter-emitter/token`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(modTokRes.status, 200, 'Scoped module token issuance must succeed');
+  const { token: scopedModToken } = await modTokRes.json();
+  const scopedSse = await fetch(`${BASE_URL}/api/core/events/stream`, {
+    headers: { Authorization: `Bearer ${scopedModToken}` },
+  });
+  assert.equal(scopedSse.status, 401, 'SSE stream must reject scoped module_access JWT');
 
   const ticketRes = await fetch(`${BASE_URL}/api/core/events/ticket`, {
     method: 'POST',

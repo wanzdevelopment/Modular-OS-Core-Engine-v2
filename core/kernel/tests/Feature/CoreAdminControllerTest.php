@@ -477,4 +477,37 @@ class CoreAdminControllerTest extends TestCase
             $operator->delete();
         }
     }
+
+    public function test_inactive_module_cannot_be_default_home_on_store_or_update(): void
+    {
+        $modId = 'qa-home-guard-' . time();
+        $this->postJson('/api/admin/modules', [
+            'module_id' => $modId,
+            'name' => 'QA Inactive Home',
+            'frontend_type' => 'iframe',
+            'remote_entry_url' => "/modules/{$modId}/index.html",
+            'is_active' => false,
+            'is_default_home' => true,
+        ], $this->adminHeaders())->assertStatus(422);
+
+        $created = $this->postJson('/api/admin/modules', [
+            'module_id' => $modId,
+            'name' => 'QA Active Home',
+            'frontend_type' => 'iframe',
+            'remote_entry_url' => "/modules/{$modId}/index.html",
+            'is_active' => true,
+            'is_default_home' => false,
+        ], $this->adminHeaders())->assertStatus(201);
+        $dbId = $created->json('module.id');
+
+        try {
+            $this->putJson("/api/admin/modules/{$dbId}/set-home", [], $this->adminHeaders())->assertStatus(200);
+            $updated = $this->putJson("/api/admin/modules/{$dbId}", ['is_active' => false], $this->adminHeaders())
+                ->assertStatus(200);
+            $this->assertFalse($updated->json('module.is_active'));
+            $this->assertFalse($updated->json('module.is_default_home'));
+        } finally {
+            ModuleRegistry::where('id', $dbId)->delete();
+        }
+    }
 }
