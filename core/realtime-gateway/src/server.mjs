@@ -1,6 +1,5 @@
 import http from 'node:http';
-import net from 'node:net';
-import { encodeRespCommand, parseRespFrame, RedisCommandClient } from './resp.mjs';
+import { createRedisClients } from './redis.mjs';
 import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from './auth.mjs';
 import { checkModuleAssetAccess, parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
 
@@ -22,16 +21,13 @@ if (JWT_SECRET.length < 32) {
 }
 
 const clients = new Set();
-const redisCmd = new RedisCommandClient({
+const { redisCmd, cmdClient, subClient } = createRedisClients({
   host: REDIS_HOST,
   port: REDIS_PORT,
   password: REDIS_PASSWORD,
 });
 
 let redisConnected = false;
-let redisSocket = null;
-let reconnectTimer = null;
-let retryDelayMs = 1000;
 
 function writeSafe(client, chunk) {
   if (client.res.writableEnded || client.res.destroyed) {
@@ -77,68 +73,29 @@ function handleRevocation(rawMessage) {
   }
 }
 
-function scheduleReconnect() {
-  if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    connectRedis();
-  }, retryDelayMs);
-  retryDelayMs = Math.min(retryDelayMs * 2, 15000);
-}
+subClient.on('ready', () => {
+  redisConnected = true;
+  subClient.subscribe(REDIS_CHANNEL, REVOCATION_CHANNEL).then(
+    () => console.log(`[realtime-gateway] Subscribed to "${REDIS_CHANNEL}", "${REVOCATION_CHANNEL}" at ${REDIS_HOST}:${REDIS_PORT}`),
+    (err) => console.error('[realtime-gateway] Subscribe failed:', err.message)
+  );
+});
 
-function connectRedis() {
-  let buffer = Buffer.alloc(0);
-  const socket = net.createConnection({ host: REDIS_HOST, port: REDIS_PORT });
-  redisSocket = socket;
+subClient.on('message', (channel, message) => {
+  if (channel === REVOCATION_CHANNEL) {
+    handleRevocation(message);
+  } else if (channel === REDIS_CHANNEL) {
+    broadcast(message);
+  }
+});
 
-  socket.on('connect', () => {
-    redisConnected = true;
-    retryDelayMs = 1000;
-    if (REDIS_PASSWORD) {
-      socket.write(encodeRespCommand(['AUTH', REDIS_PASSWORD]));
-    }
-    socket.write(encodeRespCommand(['SUBSCRIBE', REDIS_CHANNEL, REVOCATION_CHANNEL]));
-    console.log(`[realtime-gateway] Subscribed to "${REDIS_CHANNEL}", "${REVOCATION_CHANNEL}" at ${REDIS_HOST}:${REDIS_PORT}`);
-  });
+subClient.on('close', () => {
+  redisConnected = false;
+});
 
-  socket.on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    while (true) {
-      let parsed;
-      try {
-        parsed = parseRespFrame(buffer, 0);
-      } catch (err) {
-        console.error('[realtime-gateway] RESP parse error:', err.message);
-        socket.destroy();
-        return;
-      }
-      if (!parsed) break;
-      buffer = buffer.subarray(parsed.nextOffset);
-
-      if (parsed.value instanceof Error) {
-        console.error('[realtime-gateway] Redis error:', parsed.value.message);
-        continue;
-      }
-
-      if (Array.isArray(parsed.value) && parsed.value[0] === 'message' && typeof parsed.value[2] === 'string') {
-        if (parsed.value[1] === REVOCATION_CHANNEL) {
-          handleRevocation(parsed.value[2]);
-        } else if (parsed.value[1] === REDIS_CHANNEL) {
-          broadcast(parsed.value[2]);
-        }
-      }
-    }
-  });
-
-  socket.on('error', (err) => {
-    console.warn('[realtime-gateway] Redis socket error:', err.message);
-  });
-
-  socket.on('close', () => {
-    redisConnected = false;
-    scheduleReconnect();
-  });
-}
+subClient.on('end', () => {
+  redisConnected = false;
+});
 
 async function authenticateStreamRequest(req, urlObj) {
   const ticket = urlObj.searchParams.get('ticket');
@@ -276,8 +233,6 @@ const server = http.createServer(async (req, res) => {
   res.end(JSON.stringify({ success: false, message: 'Not found' }));
 });
 
-connectRedis();
-
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[realtime-gateway] Listening on :${PORT}`);
 });
@@ -287,8 +242,8 @@ function shutdown() {
     if (!client.res.writableEnded && !client.res.destroyed) client.res.end();
   }
   clients.clear();
-  redisSocket?.destroy();
-  redisCmd.close();
+  subClient.disconnect();
+  cmdClient.disconnect();
   server.close(() => process.exit(0));
 }
 

@@ -35,7 +35,7 @@ Full index at [**docs/README.md**](docs/README.md):
    - Adding a module with a backend requires **zero Nginx edits**: saving `backend_url` in the Registry mirrors `module:backend:<id>` into Redis, and `realtime-gateway` proxies `/api/modules/<id>/*` dynamically with SSRF host allowlisting (`ALLOWED_BACKEND_HOSTS`).
    - Core extensions (`cams`, `notification-center`) are enforced live via `ext.active`, `GET /api/core/bootstrap`, and `<ExtensionSlot />`. Protected core extension `cams` cannot be disabled or deleted.
 2. **Anti-Mesh Event Bus & Real-Time Revocation**
-   - Modules never call each other's APIs directly. M2M events enter `POST /api/core/event-bus/publish`, fan out via Redis Pub/Sub, and stream from `core/realtime-gateway` using a persistent pipelined RESP2 command client (`MAX_CLIENTS` guarded).
+   - Modules never call each other's APIs directly. M2M events enter `POST /api/core/event-bus/publish`, fan out via Redis Pub/Sub, and stream from `core/realtime-gateway` backed by `ioredis` (`MAX_CLIENTS` guarded).
    - Logging out revokes the JWT `jti` immediately and pushes `session_revoked` to active SSE connections; `CoreBridge` disconnects cleanly without reconnect loops.
 3. **Zero-Trust Security & ACLs**
    - **Browser ↔ Core:** Short-lived HS256 access JWTs (15 min) and hashed rotating refresh tokens (7 days) stored strictly in `HttpOnly` cookies (`SameSite=Lax` / `SameSite=Strict`, CSRF `X-Requested-With`/`Origin` checks, reuse detection revoking the full token family + user sessions). No JWTs are stored in `localStorage`. SSE uses **single-use tickets** (`POST /api/core/events/ticket`, TTL 30s, consumed with Redis `GETDEL`).
@@ -89,7 +89,7 @@ Open:
 core/
 ├── kernel/              # Laravel 12 Octane microkernel (phpredis, Registry, Gatekeeper, RBAC, Site Settings, Audit)
 ├── extensions/          # Core extensions (cams, notification-center with per-user MySQL persistence)
-├── realtime-gateway/    # Zero-dependency Node.js SSE gateway + dynamic Redis-backed module BFF proxy
+├── realtime-gateway/    # Node.js SSE gateway (ioredis) + dynamic Redis-backed module BFF proxy
 └── frontend-shell/      # React 18 Host Shell, dynamic ExtensionSlot, public nav & Control Plane UI
 packages/
 └── core-bridge-sdk/     # @modular-os/bridge (browser ticketed SSE client + ./server HMAC publisher)

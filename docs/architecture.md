@@ -7,7 +7,7 @@
 | `caddy` *(prod only)* | `caddy:2-alpine` | `80`, `443` | `0.0.0.0:80/443` | Automatic TLS (Let's Encrypt) reverse proxy, HSTS, strips `Server` header |
 | `nginx-proxy` | `nginx:alpine` | `80` | `80` *(dev)* / none *(prod)* | Edge gateway, gzip, CSP, rate limits, `auth_request` gate for `/modules/*` |
 | `laravel-core` | PHP 8.4 + Laravel 12 + Octane (RoadRunner) + `phpredis` | `8000` | `127.0.0.1:8000` | Microkernel: Registry, Gatekeeper HMAC, Event Bus, CAMS, RBAC, Site Settings, Audit |
-| `realtime-gateway` | Node.js 22 (zero-dep) | `8081` | internal | SSE fan-out (`GET /events/stream`), dynamic BFF proxy (`/api/modules/*`), static gate (`GET /internal/module-access`) |
+| `realtime-gateway` | Node.js 22 (`ioredis`) | `8081` | internal | SSE fan-out (`GET /events/stream`), dynamic BFF proxy (`/api/modules/*`), static gate (`GET /internal/module-access`) |
 | `mysql` | MySQL 8.0 | `3306` | `127.0.0.1:3307` | Stores `users`, `refresh_tokens`, `modules_registry`, `extensions_registry`, `site_settings`, `user_notifications`, `audit_logs` |
 | `redis-broker` | Redis 7 (`--appendonly yes`, `--requirepass`) | `6379` | `127.0.0.1:6379` | Event Bus Pub/Sub, session revocation, SSE tickets, anti-replay nonces, route/access cache |
 | `<module>-api` | Any (sample: Node.js 22 zero-dep) | per module | internal | Backend-For-Frontend holding `MODULE_SECRET` and signing HMAC event publications |
