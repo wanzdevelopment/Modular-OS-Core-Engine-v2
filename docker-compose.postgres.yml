@@ -1,8 +1,4 @@
 services:
-  mysql:
-    profiles:
-      - mysql-only
-
   postgres:
     image: postgres:16-alpine
     container_name: modular-postgres
@@ -28,10 +24,8 @@ services:
       DB_CONNECTION: pgsql
       DB_HOST: postgres
       DB_PORT: 5432
-    depends_on: !override
+    depends_on:
       postgres:
-        condition: service_healthy
-      redis-broker:
         condition: service_healthy
 
 volumes:

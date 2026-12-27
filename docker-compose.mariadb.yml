@@ -1,8 +1,4 @@
 services:
-  mysql:
-    profiles:
-      - mysql-only
-
   mariadb:
     image: mariadb:11.4
     container_name: modular-mariadb
@@ -29,10 +25,8 @@ services:
       DB_CONNECTION: mariadb
       DB_HOST: mariadb
       DB_PORT: 3306
-    depends_on: !override
+    depends_on:
       mariadb:
-        condition: service_healthy
-      redis-broker:
         condition: service_healthy
 
 volumes:

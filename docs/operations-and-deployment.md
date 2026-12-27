@@ -34,29 +34,29 @@ Deployment steps:
 npm ci
 npm run build:all
 
-# 2. Validate production compose override
-docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+# 2. Validate production compose config (replace <db> with mysql, mariadb, or postgres)
+docker compose -f docker-compose.yml -f docker-compose.<db>.yml -f docker-compose.prod.yml config -q
 
 # 3. Start the stack
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.<db>.yml -f docker-compose.prod.yml up -d --build
 ```
 
 ## 2b. Choosing a Database Engine (MySQL / MariaDB / PostgreSQL)
 
-The kernel image includes both `pdo_mysql` and `pdo_pgsql`, and all migrations/models are database-agnostic. Switch engines using Compose override files (can be combined with `docker-compose.prod.yml`):
+Base `docker-compose.yml` does **not** enable any database by default. All three engines are equal choices, and the kernel image includes both `pdo_mysql` and `pdo_pgsql`. Select one engine by setting `COMPOSE_FILE` in `.env` (with `COMPOSE_PATH_SEPARATOR=:`) or passing `-f` explicitly:
 
-| Engine | Image | Host Bind (dev) | Compose Command |
+| Engine | Image | Host Bind (dev) | `.env` `COMPOSE_FILE` |
 | :--- | :--- | :--- | :--- |
-| MySQL *(default)* | `mysql:8.0` | `127.0.0.1:3307` | `docker compose up -d --build` |
-| MariaDB | `mariadb:11.4` | `127.0.0.1:3308` | `docker compose -f docker-compose.yml -f docker-compose.mariadb.yml up -d --build` |
-| PostgreSQL | `postgres:16-alpine` | `127.0.0.1:5432` | `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build` |
+| MySQL | `mysql:8.0` | `127.0.0.1:3307` | `docker-compose.yml:docker-compose.mysql.yml` |
+| MariaDB | `mariadb:11.4` | `127.0.0.1:3308` | `docker-compose.yml:docker-compose.mariadb.yml` |
+| PostgreSQL | `postgres:16-alpine` | `127.0.0.1:5432` | `docker-compose.yml:docker-compose.postgres.yml` |
 
 Example with PostgreSQL + Caddy auto-TLS:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml up -d --build
 ```
 
-*(Override files disable the default `mysql` service via the `mysql-only` profile. After switching database engines on an existing install, run `php artisan migrate --force`, create your admin account, and run `php artisan modules:sync-redis`.)*
+*(Each database uses its own Docker volume: `mysql-data`, `mariadb-data`, `postgres-data`. After switching database engines on an existing install, run `php artisan migrate --force`, create your admin account, and run `php artisan modules:sync-redis`.)*
 
 ```bash
 # 4. Migrate, create the initial super_admin (hidden password prompt), and sync Redis

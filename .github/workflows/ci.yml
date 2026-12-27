@@ -37,6 +37,8 @@ jobs:
       - name: Prepare Root .env for Docker Compose
         run: |
           cat > .env <<'EOF'
+          COMPOSE_PATH_SEPARATOR=:
+          COMPOSE_FILE=docker-compose.yml:docker-compose.mysql.yml
           MYSQL_ROOT_PASSWORD=ci_root_password_secure
           MYSQL_DATABASE=modular_os_db
           MYSQL_USER=modular_user
@@ -58,9 +60,11 @@ jobs:
 
       - name: Build & Start Stack
         run: |
-          SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.mysql.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.mariadb.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.postgres.yml config -q
+          SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.mysql.yml -f docker-compose.prod.yml config -q
           SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-compose.prod.yml config -q
           SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml config -q
           docker compose up -d --build

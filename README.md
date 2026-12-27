@@ -59,15 +59,17 @@ Full index at [**docs/README.md**](docs/README.md):
 ```bash
 cp .env.example .env
 ```
-Fill in strong values for `DB_PASSWORD` (and `DB_ROOT_PASSWORD` for MySQL/MariaDB; legacy `MYSQL_*` aliases remain supported), `REDIS_PASSWORD`, `APP_KEY` (`base64:...`), `JWT_SECRET` (minimum 32 chars), and `STARTER_EMITTER_SECRET`. Optionally set `CAMS_SUPERADMIN_ENABLED=true` and `CAMS_SUPERADMIN_PASSWORD` for the initial Super Admin account (disable after first login in production).
+Fill in strong values for `DB_PASSWORD` (and `DB_ROOT_PASSWORD` for MySQL/MariaDB; legacy `MYSQL_*` aliases remain supported), `REDIS_PASSWORD`, `APP_KEY` (`base64:...`), `JWT_SECRET` (minimum 32 chars), and `STARTER_EMITTER_SECRET`. Uncomment **one** `COMPOSE_FILE` line to choose your database (`mysql`, `mariadb`, or `postgres` — none is enabled by default). Optionally set `CAMS_SUPERADMIN_ENABLED=true` and `CAMS_SUPERADMIN_PASSWORD` for the initial Super Admin account (disable after first login in production).
 
 ### 2. Build Frontend Workspaces & Start Stack
 ```bash
 npm install
 npm run build:all
-docker compose up -d --build                                     # MySQL 8.0 (default)
-# docker compose -f docker-compose.yml -f docker-compose.mariadb.yml up -d --build   # MariaDB 11.4
-# docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build  # PostgreSQL 16
+docker compose up -d --build   # uses COMPOSE_FILE selected in .env
+# Or specify your database file explicitly:
+# docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
+# docker compose -f docker-compose.yml -f docker-compose.mariadb.yml up -d --build
+# docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
 ```
 
 ### 3. Migrate & Seed Kernel Database
@@ -153,7 +155,7 @@ Set `SITE_DOMAIN=your-domain.com` in `.env` (DNS `A`/`AAAA` pointing to your ser
 
 ```bash
 npm run build:all
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.<mysql|mariadb|postgres>.yml -f docker-compose.prod.yml up -d --build
 docker compose exec laravel-core php artisan migrate --force
 docker compose exec laravel-core php artisan cams:create-admin admin@your-domain.com
 docker compose exec laravel-core php artisan modules:sync-redis
