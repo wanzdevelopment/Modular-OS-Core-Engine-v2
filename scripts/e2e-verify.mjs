@@ -62,6 +62,29 @@ async function run() {
   assert.equal(guestHealthJson.status, 'ok', 'Public health status must be ok');
   assert.equal('checks' in guestHealthJson, false, 'Public health must not expose checks/php_version');
 
+  // 1b. Server-side SEO endpoints (robots.txt, sitemap.xml, meta-injected shell)
+  const robotsRes = await fetch(`${BASE_URL}/robots.txt`);
+  assert.equal(robotsRes.status, 200, 'robots.txt must return 200');
+  const robotsText = await robotsRes.text();
+  assert.ok(robotsText.includes('Disallow: /admin'), 'robots.txt must disallow /admin');
+  assert.ok(robotsText.includes('Sitemap:'), 'robots.txt must include Sitemap link');
+
+  const sitemapRes = await fetch(`${BASE_URL}/sitemap.xml`);
+  assert.equal(sitemapRes.status, 200, 'sitemap.xml must return 200');
+  const sitemapText = await sitemapRes.text();
+  assert.ok(sitemapText.includes('/m/starter-emitter'), 'sitemap.xml must list public starter-emitter module');
+
+  const rootHtmlRes = await fetch(`${BASE_URL}/`);
+  assert.equal(rootHtmlRes.status, 200, 'Root / must return 200');
+  const rootHtml = await rootHtmlRes.text();
+  assert.ok(rootHtml.includes('<meta name="robots" content="noindex, nofollow"'), 'Root / without default home must include noindex');
+
+  const emitterHtmlRes = await fetch(`${BASE_URL}/m/starter-emitter`);
+  assert.equal(emitterHtmlRes.status, 200, 'Public module route /m/starter-emitter must return 200');
+  const emitterHtml = await emitterHtmlRes.text();
+  assert.ok(emitterHtml.includes('<meta name="robots" content="index, follow"'), 'Public module route must be indexable');
+  assert.ok(emitterHtml.includes('Starter Emitter'), 'Public module route must inject module name in metadata');
+
   // 2. Login via CAMS & verify HttpOnly cookie auth + rotating refresh reuse detection
   const getCookieValue = (res, name) => {
     const list = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];

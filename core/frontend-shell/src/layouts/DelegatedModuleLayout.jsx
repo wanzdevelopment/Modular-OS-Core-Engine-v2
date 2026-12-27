@@ -29,6 +29,16 @@ export function DelegatedModuleLayout({ moduleConfig }) {
   const isPrivileged = role === 'super_admin' || role === 'admin';
   const isSuperAdmin = role === 'super_admin';
 
+  useEffect(() => {
+    const siteName = site?.site_name || 'ModularOS';
+    if (site?.maintenance_mode && !isPrivileged) {
+      document.title = `${siteName} — Maintenance`;
+      return;
+    }
+    const tagline = site?.site_tagline || '';
+    document.title = tagline ? `${siteName} — ${tagline}` : siteName;
+  }, [site?.site_name, site?.site_tagline, site?.maintenance_mode, isPrivileged]);
+
   if (site?.maintenance_mode && !isPrivileged) {
     return (
       <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>

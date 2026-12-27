@@ -59,6 +59,8 @@ External callers reach Kernel routes under `/api/core` (e.g., `/api/core/bootstr
 | :--- | :--- | :---: | :--- |
 | `GET` | `/health` | Public / Admin | Guests receive `{ status }` only; `admin`/`super_admin` also receive `checks` (`php_version`, `database`, `redis`, `timestamp`) |
 | `GET` | `/bootstrap` | Public / User | Returns `modules`, `default_home`, `extensions`, `site` (filtered for guests) |
+| `GET` | `/`, `/m/{moduleId}` *(root web routes)* | Public | Stateless server-side SEO meta injection into SPA `index.html` (`noindex` & no name leak for private/inactive/maintenance) |
+| `GET` | `/robots.txt`, `/sitemap.xml` *(root web routes)* | Public | Dynamic crawler directives and XML sitemap of active public modules only |
 | `POST` | `/events/ticket` | `cams.auth` | Issues a single-use SSE connection ticket |
 | `POST` | `/modules/{moduleId}/token` | `cams.auth` (`30/min`) | Issues a 5-min audience-scoped JWT (`typ: module_access`) usable only for that module |
 

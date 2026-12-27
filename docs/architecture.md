@@ -49,6 +49,12 @@ In [BootstrapContext.jsx](../core/frontend-shell/src/core/BootstrapContext.jsx):
 | `/m/:moduleId` | Minimal `PublicLayout` (no admin sidebar, no technical metadata bar) | `PublicLayout` with metadata bar (`module_id`, `frontend_type`, `remote_entry_url`) and `Hub` / `Registry` links |
 | `/admin`, `/admin/hub`, `/admin/registry` | Standalone `AdminAccessGate` login form (non-`super_admin` users see `403`) | Full Control Plane & Portal Hub |
 
+### Server-Side SEO Shell
+Edge proxies route `/`, `/m/{moduleId}`, `/robots.txt`, and `/sitemap.xml` through stateless `SeoController` routes in `laravel-core` (mounted read-only with `./core/frontend-shell/dist` at `/var/www/html/public/shell`):
+- Injects escaped `<title>`, `<meta name="description">`, `<meta name="robots">`, Open Graph, `twitter:card`, canonical link, and `<noscript>` fallback while returning HTTP `200`.
+- Active public pages emit `index, follow`; maintenance, missing default home, private, inactive, and unknown routes emit `noindex, nofollow` without leaking module names.
+- `/robots.txt` disallows `/admin`, `/api/`, and `/modules/` (or `Disallow: /` during `maintenance_mode`). `/sitemap.xml` lists only active `requires_auth = false` modules and `/` when a public default home exists.
+
 ## 4. Redis Key & Channel Schema
 
 | Prefix / Channel | Type | Contents | Writer / Reader |

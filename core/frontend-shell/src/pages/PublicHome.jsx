@@ -16,6 +16,10 @@ export function PublicHome() {
     return () => window.removeEventListener('MODULAR_OS_AUTH_CHANGED', onAuth);
   }, []);
 
+  useEffect(() => {
+    document.title = `${site?.site_name || 'ModularOS'} — Maintenance`;
+  }, [site?.site_name]);
+
   const isSuperAdmin = user?.globalRole === 'super_admin';
 
   return (

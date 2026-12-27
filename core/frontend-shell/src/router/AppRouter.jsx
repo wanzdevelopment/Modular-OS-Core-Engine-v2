@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Routes, Route, useParams, Navigate, Link } from 'react-router-dom';
 import { ArrowLeft, Loader2, Sliders } from 'lucide-react';
 import { CoreAuth } from '@modular-os/bridge';
@@ -18,6 +18,15 @@ function ModuleRouteWrapper({ modules, site }) {
   const isPrivileged = user?.globalRole === 'super_admin' || user?.globalRole === 'admin';
   const isSuperAdmin = user?.globalRole === 'super_admin';
   const moduleConfig = modules.find((m) => m.module_id === moduleId);
+
+  useEffect(() => {
+    const siteName = site?.site_name || 'ModularOS';
+    if (!site?.maintenance_mode && moduleConfig?.name) {
+      document.title = `${moduleConfig.name} — ${siteName}`;
+    } else {
+      document.title = siteName;
+    }
+  }, [moduleConfig?.name, site?.site_name, site?.maintenance_mode]);
 
   if (site?.maintenance_mode && !isPrivileged) {
     return (

@@ -96,6 +96,8 @@ services:
       CAMS_SUPERADMIN_EMAIL: ${CAMS_SUPERADMIN_EMAIL:-admin@modular-os.internal}
       CAMS_SUPERADMIN_PASSWORD: ${CAMS_SUPERADMIN_PASSWORD:-}
       STARTER_EMITTER_SECRET: ${STARTER_EMITTER_SECRET:-}
+    volumes:
+      - ./core/frontend-shell/dist:/var/www/html/public/shell:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
