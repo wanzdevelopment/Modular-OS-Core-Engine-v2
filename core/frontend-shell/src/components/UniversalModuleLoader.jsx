@@ -174,7 +174,7 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
   return (
     <div style={{
       width: '100%',
-      height: fullscreen ? '100vh' : 'auto',
+      height: fullscreen && frontend_type === 'iframe' ? '100vh' : 'auto',
       minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)',
       position: 'relative',
     }}>
@@ -210,7 +210,7 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
             border: fullscreen ? 'none' : '1px solid var(--border)',
             borderRadius: fullscreen ? '0px' : '4px',
             display: 'block',
-            background: 'var(--bg-0)',
+            background: fullscreen ? 'transparent' : 'var(--bg-0)',
           }}
           onLoad={() => {
             setIsLoading(false);

@@ -63,10 +63,13 @@ async function run() {
       assert.equal(text.includes('Manage Registry'), false, `Guest ${adminPath} must not leak Manage Registry`);
     }
 
-    // 3. Guest at /m/starter-emitter uses PublicLayout without admin chrome or metadata bar
+    // 3. Guest at /m/starter-emitter renders full-bleed standalone without shell header/frame/metadata
     await page.goto(`${BASE_URL}/m/starter-emitter`, { waitUntil: 'networkidle' });
     assert.equal(await page.locator('.mos-sidebar').count(), 0, 'Guest /m/starter-emitter must not render admin sidebar');
     assert.equal(await page.locator('.mos-module-meta').count(), 0, 'Guest /m/starter-emitter must hide module metadata bar');
+    assert.equal(await page.locator('header').count(), 0, 'Guest /m/starter-emitter must not render Host Shell header');
+    const guestBox = await page.locator('iframe').first().boundingBox();
+    assert.ok(guestBox && guestBox.x === 0 && guestBox.y === 0, `Guest module iframe must start at (0,0), got ${JSON.stringify(guestBox)}`);
 
     // 4. Sign in as super_admin via /admin gate -> verify Control Plane, Hub, reload persistence, and logout
     await page.goto(`${BASE_URL}/admin`, { waitUntil: 'networkidle' });
@@ -86,6 +89,14 @@ async function run() {
     await page.goto(`${BASE_URL}/admin/hub`, { waitUntil: 'networkidle' });
     assert.ok((await page.locator('body').innerText()).includes('Portal Hub'), 'Authenticated admin must see Portal Hub');
 
+    await page.goto(`${BASE_URL}/m/starter-emitter`, { waitUntil: 'networkidle' });
+    assert.equal(await page.locator('.mos-module-meta').count(), 0, 'Admin /m/starter-emitter must not render metadata bar');
+    assert.equal(await page.locator('header').count(), 0, 'Admin /m/starter-emitter must not render Host Shell header');
+    const adminBox = await page.locator('iframe').first().boundingBox();
+    assert.ok(adminBox && adminBox.x === 0 && adminBox.y === 0, `Admin module iframe must start at (0,0), got ${JSON.stringify(adminBox)}`);
+    assert.ok(await page.locator('.mos-dock-btn').isVisible(), 'Admin /m/starter-emitter must keep floating dock button');
+
+    await page.goto(`${BASE_URL}/admin/hub`, { waitUntil: 'networkidle' });
     await page.reload({ waitUntil: 'networkidle' });
     await page.locator('.mos-sidebar').waitFor({ state: 'visible', timeout: 10000 });
 

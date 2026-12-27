@@ -117,7 +117,7 @@ export function SiteSettingsTab({ site, modules, loading, onSave }) {
         <div className="mos-modal-body">
           {form.public_nav.length === 0 ? (
             <div style={{ padding: '16px 0', fontSize: '12px', color: 'var(--text-2)' }}>
-              No public navigation items. Delegated homepage (/) renders fullscreen.
+              No public navigation items. Modules render full-bleed; configured links are exposed in <code>site.public_nav</code> via <code>GET /api/core/bootstrap</code> for modules to render their own navigation.
             </div>
           ) : (
             form.public_nav.map((item, idx) => (

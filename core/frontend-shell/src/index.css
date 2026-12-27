@@ -295,26 +295,6 @@ textarea:focus-visible {
   padding: 24px 24px 40px;
 }
 
-.mos-module-stage {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  padding: 16px 20px 24px;
-  gap: 12px;
-}
-
-.mos-module-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 14px;
-  background: var(--bg-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
 .mos-footer {
   padding: 10px 24px;
   border-top: 1px solid var(--border);

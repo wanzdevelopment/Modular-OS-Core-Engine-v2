@@ -1,16 +1,13 @@
 import React, { useEffect } from 'react';
 import { Routes, Route, useParams, Navigate, Link } from 'react-router-dom';
-import { ArrowLeft, Loader2, Sliders } from 'lucide-react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import { CoreAuth } from '@modular-os/bridge';
 import { PortalHome } from '../pages/PortalHome';
 import { PublicHome } from '../pages/PublicHome';
 import { AdminDashboard } from '../pages/AdminDashboard';
-import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
 import { AdminLayout } from '../layouts/AdminLayout';
-import { PublicLayout } from '../layouts/PublicLayout';
 import { DelegatedModuleLayout } from '../layouts/DelegatedModuleLayout';
 import { useBootstrap } from '../core/BootstrapContext';
-import { TYPE_TAG_CLASS } from '../components/admin/adminStyles';
 
 function ModuleRouteWrapper({ modules, site }) {
   const { moduleId } = useParams();
@@ -18,26 +15,28 @@ function ModuleRouteWrapper({ modules, site }) {
   const isPrivileged = user?.globalRole === 'super_admin' || user?.globalRole === 'admin';
   const isSuperAdmin = user?.globalRole === 'super_admin';
   const moduleConfig = modules.find((m) => m.module_id === moduleId);
+  const siteName = site?.site_name || 'ModularOS';
 
   useEffect(() => {
-    const siteName = site?.site_name || 'ModularOS';
-    if (!site?.maintenance_mode && moduleConfig?.name) {
-      document.title = `${moduleConfig.name} — ${siteName}`;
-    } else {
-      document.title = siteName;
+    if (!moduleConfig) {
+      document.title = site?.maintenance_mode && !isPrivileged ? `${siteName} — Maintenance` : siteName;
     }
-  }, [moduleConfig?.name, site?.site_name, site?.maintenance_mode]);
+  }, [moduleConfig, site?.maintenance_mode, siteName, isPrivileged]);
 
   if (site?.maintenance_mode && !isPrivileged) {
     return (
-      <div className="mos-workspace">
-        <div className="mos-callout is-warn">
-          <div>
-            <strong style={{ display: 'block', marginBottom: '4px' }}>Maintenance mode active</strong>
-            <span style={{ color: 'var(--text-1)' }}>
-              Public access to module <code>{moduleId}</code> is temporarily paused.
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>
+        <div className="mos-panel" style={{ maxWidth: '460px', width: '100%', padding: '24px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+            <strong style={{ fontSize: '16px', color: 'var(--text-0)' }}>{siteName}</strong>
+            <span className="mos-status is-warn">
+              <span className="mos-status-dot" />
+              maintenance
             </span>
           </div>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
+            Public access to module <code>{moduleId}</code> is temporarily paused.
+          </p>
         </div>
       </div>
     );
@@ -45,14 +44,14 @@ function ModuleRouteWrapper({ modules, site }) {
 
   if (!moduleConfig) {
     return (
-      <div className="mos-workspace">
-        <div className="mos-callout is-err">
-          <div>
-            <strong style={{ display: 'block', marginBottom: '4px' }}>Module unavailable</strong>
-            <span style={{ color: 'var(--text-1)' }}>
-              The requested page is unavailable or requires authentication.
-            </span>
-          </div>
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>
+        <div className="mos-panel" style={{ maxWidth: '460px', width: '100%', padding: '24px' }}>
+          <strong style={{ display: 'block', marginBottom: '6px', fontSize: '15px', color: 'var(--text-0)' }}>
+            Module unavailable
+          </strong>
+          <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--text-1)', lineHeight: 1.55 }}>
+            The requested page is unavailable or requires authentication.
+          </p>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {!user && (
               <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-sm">
@@ -69,33 +68,10 @@ function ModuleRouteWrapper({ modules, site }) {
   }
 
   return (
-    <div className="mos-module-stage" style={{ padding: isSuperAdmin ? undefined : '16px 20px' }}>
-      {isSuperAdmin && (
-        <div className="mos-module-meta">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: '14px', fontWeight: 600 }}>{moduleConfig.name}</strong>
-            <code style={{ fontSize: '12px', color: 'var(--text-1)' }}>{moduleConfig.module_id}</code>
-            <span className={`mos-tag ${TYPE_TAG_CLASS[moduleConfig.frontend_type] || ''}`}>
-              {moduleConfig.frontend_type}
-            </span>
-            <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-2)' }}>
-              {moduleConfig.remote_entry_url}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Link to="/admin/hub" className="mos-btn mos-btn-ghost mos-btn-sm">
-              <ArrowLeft size={13} /> Hub
-            </Link>
-            <Link to="/admin/registry?tab=modules" className="mos-btn mos-btn-secondary mos-btn-sm">
-              <Sliders size={13} /> Registry
-            </Link>
-          </div>
-        </div>
-      )}
-
-      <UniversalModuleLoader moduleConfig={moduleConfig} />
-    </div>
+    <DelegatedModuleLayout
+      moduleConfig={moduleConfig}
+      pageTitle={`${moduleConfig.name} — ${siteName}`}
+    />
   );
 }
 
@@ -141,11 +117,7 @@ export function AppRouter() {
 
       <Route
         path="/m/:moduleId"
-        element={
-          <PublicLayout>
-            <ModuleRouteWrapper modules={modules} site={site} />
-          </PublicLayout>
-        }
+        element={<ModuleRouteWrapper modules={modules} site={site} />}
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

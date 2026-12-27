@@ -45,8 +45,8 @@ In [BootstrapContext.jsx](../core/frontend-shell/src/core/BootstrapContext.jsx):
 | Route | Guest visitor | `super_admin` |
 | :--- | :--- | :--- |
 | `/` (no Default Home set) | Standalone maintenance screen (`System Under Maintenance`, **no** top nav, **no** module list, **no** Sign In button) | Same + note that no Default Home is set & `Control Plane` button |
-| `/` (Default Home set) | `DelegatedModuleLayout` (shows maintenance without Sign In button if `maintenance_mode` is enabled) | `DelegatedModuleLayout` (always accessible, includes `Control Plane` button) |
-| `/m/:moduleId` | Minimal `PublicLayout` (no admin sidebar, no technical metadata bar) | `PublicLayout` with metadata bar (`module_id`, `frontend_type`, `remote_entry_url`) and `Hub` / `Registry` links |
+| `/` (Default Home set) | Standalone edge-to-edge `DelegatedModuleLayout` (no shell header/frame; shows maintenance without Sign In button if `maintenance_mode` is enabled) | Standalone edge-to-edge `DelegatedModuleLayout` with floating `Control Plane` dock button |
+| `/m/:moduleId` | Standalone edge-to-edge `DelegatedModuleLayout` (no shell header, frame, padding, or metadata bar) | Standalone edge-to-edge `DelegatedModuleLayout` with floating `Control Plane` dock button |
 | `/admin`, `/admin/hub`, `/admin/registry` | Standalone `AdminAccessGate` login form (non-`super_admin` users see `403`) | Full Control Plane & Portal Hub |
 
 ### Server-Side SEO Shell
