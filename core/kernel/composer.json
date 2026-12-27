@@ -27,9 +27,7 @@
     "psr-4": {
       "App\\": "app/",
       "Database\\Factories\\": "database/factories/",
-      "Database\\Seeders\\": "database/seeders/",
-      "Extensions\\Cams\\": "core/extensions/cams/src/",
-      "Extensions\\NotificationCenter\\": "core/extensions/notification-center/src/"
+      "Database\\Seeders\\": "database/seeders/"
     }
   },
   "autoload-dev": {

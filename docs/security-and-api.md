@@ -82,14 +82,14 @@ External callers reach Kernel routes under `/api/core` (e.g., `/api/core/bootstr
 ### CAMS (`/extensions/cams`)
 See the full table in [CAMS Integration Guide](cams-integration.md#4-cams-http--customevent-reference).
 
-### Admin Control Plane (`/admin`, requires `cams.auth` + `role:super_admin`)
+### Admin Control Plane (`/admin`, `role:super_admin`; read-only observability also allows `admin`)
 
 | Group | Method & Path | Description |
 | :--- | :--- | :--- |
 | Modules | `GET /admin/modules` | Lists modules (hides `secret_key_encrypted`; exposes `secret_key_preview` + `has_secret`) |
 | | `POST /admin/modules` | Creates a module and returns one-time `issued_secret` |
 | | `POST /admin/modules/import-manifest` | Upserts module from `manifest.json` (returns `issued_secret` on create only) |
-| | `GET /admin/modules/health` | Probes `health_url` endpoints and reports latency (`latency_ms`) |
+| | `GET /admin/modules/health` *(admin + super_admin)* | Probes `health_url` endpoints and reports latency (`latency_ms`) |
 | | `PUT /admin/modules/{id}` | Updates metadata, `allowed_events`, `allowed_scopes`, `backend_url`, `health_url` |
 | | `PUT /admin/modules/{id}/toggle` | Toggles active status (syncs Redis immediately) |
 | | `PUT /admin/modules/{id}/set-home` / `unset-home` | Assigns or clears the root `/` module |

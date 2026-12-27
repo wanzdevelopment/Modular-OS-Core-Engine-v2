@@ -442,4 +442,38 @@ class CoreAdminControllerTest extends TestCase
             $privateMod->delete();
         }
     }
+
+    public function test_admin_role_can_read_observability_but_cannot_modify_registry_or_users(): void
+    {
+        $email = 'test-operator@modular-os.internal';
+        User::where('email', $email)->delete();
+        $operator = User::create([
+            'email' => $email,
+            'password' => Hash::make('OperatorStrongPass123!'),
+            'display_name' => 'Operator Test',
+            'global_role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        try {
+            $token = app(JwtTokenService::class)->issue($operator)['token'];
+            $headers = ['Authorization' => 'Bearer ' . $token];
+
+            $this->getJson('/api/admin/modules/health', $headers)->assertStatus(200);
+            $this->getJson('/api/admin/event-bus/logs', $headers)->assertStatus(200);
+            $this->getJson('/api/admin/audit-logs', $headers)->assertStatus(200);
+
+            $this->getJson('/api/admin/modules', $headers)
+                ->assertStatus(403)
+                ->assertJson(['error_code' => 'INSUFFICIENT_ROLE']);
+            $this->getJson('/api/admin/users', $headers)
+                ->assertStatus(403)
+                ->assertJson(['error_code' => 'INSUFFICIENT_ROLE']);
+            $this->putJson('/api/admin/site-settings', ['site_name' => 'Nope'], $headers)
+                ->assertStatus(403)
+                ->assertJson(['error_code' => 'INSUFFICIENT_ROLE']);
+        } finally {
+            $operator->delete();
+        }
+    }
 }

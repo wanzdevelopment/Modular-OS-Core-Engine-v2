@@ -29,6 +29,7 @@ export function PublicLayout({ children }) {
   };
 
   const isSuperAdmin = currentUser?.globalRole === 'super_admin';
+  const isAdmin = currentUser?.globalRole === 'admin';
   const activeIds = new Set(modules.map((m) => m.module_id));
   const configuredNav = Array.isArray(site?.public_nav)
     ? site.public_nav.filter((item) => item?.module_id && activeIds.has(item.module_id))
@@ -83,9 +84,9 @@ export function PublicLayout({ children }) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          {isSuperAdmin && (
-            <Link to="/admin/registry" className="mos-btn mos-btn-secondary mos-btn-sm">
-              <Sliders size={12} /> Control Plane
+          {(isSuperAdmin || isAdmin) && (
+            <Link to={isSuperAdmin ? '/admin/registry' : '/admin/hub'} className="mos-btn mos-btn-secondary mos-btn-sm">
+              <Sliders size={12} /> {isSuperAdmin ? 'Control Plane' : 'Portal Hub'}
             </Link>
           )}
 

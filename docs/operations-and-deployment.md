@@ -23,8 +23,8 @@ Copy from [.env.example](../.env.example) before running. **Never commit `.env`.
 ## 2. Production HTTPS Deployment (Caddy Auto-TLS)
 
 [docker-compose.prod.yml](../docker-compose.prod.yml):
-- Starts `caddy` on ports `80` / `443` with [Caddyfile](../docker/caddy/Caddyfile) (automatic Let's Encrypt TLS + HSTS).
-- Closes direct host port `80` on `nginx-proxy` (`ports: !reset []`).
+- Runs `caddy` as the **single production edge proxy** on ports `80` / `443` with [Caddyfile](../docker/caddy/Caddyfile) (automatic Let's Encrypt TLS, HSTS, zstd/gzip, static SPA + `dist/modules/`, `forward_auth` gate, SSE & API routing).
+- Disables `nginx-proxy` in production via the `dev-only` Compose profile (eliminates the redundant Caddy → Nginx hop).
 - Enforces `APP_ENV=production`, `APP_DEBUG=false`, `COOKIE_SECURE=true`, `CAMS_SUPERADMIN_ENABLED=false`, and `https://${SITE_DOMAIN}` for `APP_URL` & `CORS_ALLOWED_ORIGINS`.
 
 Deployment steps:

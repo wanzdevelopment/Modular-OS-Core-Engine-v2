@@ -49,7 +49,6 @@ function generateRandomSecret() {
 export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const paramTab = searchParams.get('tab');
-  const activeTab = VALID_TABS.has(paramTab) ? paramTab : 'modules';
 
   const setActiveTab = (tab) => {
     setSearchParams({ tab }, { replace: true });
@@ -91,37 +90,44 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
   }, []);
 
   const isSuperAdmin = user?.globalRole === 'super_admin';
+  const isOperator = isSuperAdmin || user?.globalRole === 'admin';
+  const activeTab = isSuperAdmin && VALID_TABS.has(paramTab) ? paramTab : 'health';
 
   const fetchAllData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [modData, extData, hData, logData, probeData, auditData, userData, siteData] = await Promise.all([
-        api.get('/admin/modules'),
-        api.get('/admin/extensions'),
+      const [hData, logData, probeData, auditData] = await Promise.all([
         api.get('/health'),
         api.get('/admin/event-bus/logs'),
         api.get('/admin/modules/health').catch(() => ({ modules: [] })),
         api.get('/admin/audit-logs').catch(() => ({ logs: [] })),
-        api.get('/admin/users').catch(() => ({ users: [] })),
-        api.get('/admin/site-settings').catch(() => ({ site: null })),
       ]);
-      setModules(modData.modules || []);
-      setExtensions(extData.extensions || []);
       setHealthStatus(hData.checks);
       setEventLogs(logData.logs || []);
       setModuleHealth(probeData.modules || []);
       setAuditLogs(auditData.logs || []);
-      setUsers(userData.users || []);
-      setSiteSettings(siteData.site || null);
+
+      if (isSuperAdmin) {
+        const [modData, extData, userData, siteData] = await Promise.all([
+          api.get('/admin/modules'),
+          api.get('/admin/extensions'),
+          api.get('/admin/users').catch(() => ({ users: [] })),
+          api.get('/admin/site-settings').catch(() => ({ site: null })),
+        ]);
+        setModules(modData.modules || []);
+        setExtensions(extData.extensions || []);
+        setUsers(userData.users || []);
+        setSiteSettings(siteData.site || null);
+      }
     } catch (e) {
       setFeedback({ type: 'error', message: 'Core API error: ' + e.message });
     } finally {
       setIsRefreshing(false);
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
-    if (!isSuperAdmin) return;
+    if (!isOperator) return;
     fetchAllData();
     const events = [
       'MODULE_REGISTERED',
@@ -137,13 +143,13 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     ];
     const unsubs = events.map((ev) => CoreBridge.on(ev, fetchAllData));
     return () => unsubs.forEach((fn) => fn());
-  }, [isSuperAdmin, fetchAllData]);
+  }, [isOperator, fetchAllData]);
 
   useEffect(() => {
-    if (!isSuperAdmin || activeTab !== 'health') return;
+    if (!isOperator || activeTab !== 'health') return;
     const timer = setInterval(fetchAllData, 15000);
     return () => clearInterval(timer);
-  }, [isSuperAdmin, activeTab, fetchAllData]);
+  }, [isOperator, activeTab, fetchAllData]);
 
   const notifyChange = (message) => {
     setFeedback({ type: 'success', message });
@@ -303,7 +309,7 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
     });
   };
 
-  if (!isSuperAdmin) {
+  if (!isOperator) {
     return (
       <div className="mos-workspace">
         <div className="mos-page-head">
@@ -315,13 +321,13 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
 
         <div className="mos-callout is-err">
           <div>
-            <strong style={{ display: 'block', marginBottom: '4px' }}>403 — Super Admin privilege required</strong>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>403 — Operator privilege required</strong>
             <span style={{ color: 'var(--text-1)', fontSize: '12.5px' }}>
               Current session: <code>{user ? `${user.email} (${user.globalRole})` : 'unauthenticated'}</code>
             </span>
           </div>
           <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-sm">
-            Sign In as Super Admin
+            Sign In
           </button>
         </div>
       </div>
@@ -385,18 +391,22 @@ export function AdminDashboard({ onRefresh: onGlobalRefresh }) {
       </div>
 
       <div className="mos-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={activeTab === 'modules'} onClick={() => setActiveTab('modules')} className={`mos-tab ${activeTab === 'modules' ? 'is-active' : ''}`}>
-          <Layers size={14} /> Modules <span className="mos-tab-count">{modules.length}</span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'extensions'} onClick={() => setActiveTab('extensions')} className={`mos-tab ${activeTab === 'extensions' ? 'is-active' : ''}`}>
-          <Puzzle size={14} /> Extensions <span className="mos-tab-count">{extensions.length}</span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'users'} onClick={() => setActiveTab('users')} className={`mos-tab ${activeTab === 'users' ? 'is-active' : ''}`}>
-          <Users size={14} /> Users <span className="mos-tab-count">{users.length}</span>
-        </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'site'} onClick={() => setActiveTab('site')} className={`mos-tab ${activeTab === 'site' ? 'is-active' : ''}`}>
-          <Globe size={14} /> Site
-        </button>
+        {isSuperAdmin && (
+          <>
+            <button type="button" role="tab" aria-selected={activeTab === 'modules'} onClick={() => setActiveTab('modules')} className={`mos-tab ${activeTab === 'modules' ? 'is-active' : ''}`}>
+              <Layers size={14} /> Modules <span className="mos-tab-count">{modules.length}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'extensions'} onClick={() => setActiveTab('extensions')} className={`mos-tab ${activeTab === 'extensions' ? 'is-active' : ''}`}>
+              <Puzzle size={14} /> Extensions <span className="mos-tab-count">{extensions.length}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'users'} onClick={() => setActiveTab('users')} className={`mos-tab ${activeTab === 'users' ? 'is-active' : ''}`}>
+              <Users size={14} /> Users <span className="mos-tab-count">{users.length}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'site'} onClick={() => setActiveTab('site')} className={`mos-tab ${activeTab === 'site' ? 'is-active' : ''}`}>
+              <Globe size={14} /> Site
+            </button>
+          </>
+        )}
         <button type="button" role="tab" aria-selected={activeTab === 'health'} onClick={() => setActiveTab('health')} className={`mos-tab ${activeTab === 'health' ? 'is-active' : ''}`}>
           <Activity size={14} /> Health &amp; Logs <span className="mos-tab-count">{eventLogs.length}</span>
         </button>

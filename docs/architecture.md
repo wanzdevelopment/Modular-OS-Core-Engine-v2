@@ -4,7 +4,7 @@
 
 | Service | Technology | Internal Port | Host Bind (dev) | Role |
 | :--- | :--- | :---: | :--- | :--- |
-| `caddy` *(prod only)* | `caddy:2-alpine` | `80`, `443` | `0.0.0.0:80/443` | Automatic TLS (Let's Encrypt) reverse proxy, HSTS, strips `Server` header |
+| `caddy` *(prod only)* | `caddy:2-alpine` | `80`, `443` | `0.0.0.0:80/443` | Single production edge proxy: auto-TLS (Let's Encrypt), static SPA/modules, `forward_auth`, SSE & API routing (`nginx-proxy` disabled via `dev-only` profile) |
 | `nginx-proxy` | `nginx:alpine` | `80` | `80` *(dev)* / none *(prod)* | Edge gateway, gzip, CSP, rate limits, `auth_request` gate for `/modules/*` |
 | `laravel-core` | PHP 8.4 + Laravel 12 + Octane (RoadRunner) + `phpredis` | `8000` | `127.0.0.1:8000` | Microkernel: Registry, Gatekeeper HMAC, Event Bus, CAMS, RBAC, Site Settings, Audit |
 | `realtime-gateway` | Node.js 22 (`ioredis`) | `8081` | internal | SSE fan-out (`GET /events/stream`), dynamic BFF proxy (`/api/modules/*`), static gate (`GET /internal/module-access`) |

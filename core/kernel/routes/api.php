@@ -29,11 +29,17 @@ Route::middleware([GatekeeperMiddleware::class])->group(function () {
     Route::post('/event-bus/publish', [EventBusController::class, 'publish']);
 });
 
-// 3. CORE ADMIN ENDPOINTS (CAMS JWT + super_admin RBAC)
+// 3a. READ-ONLY OBSERVABILITY (admin + super_admin)
+Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin,admin'])->group(function () {
+    Route::get('/modules/health', [CoreAdminController::class, 'probeModuleHealth']);
+    Route::get('/event-bus/logs', [CoreAdminController::class, 'getEventLogs']);
+    Route::get('/audit-logs', [CoreAdminController::class, 'getAuditLogs']);
+});
+
+// 3b. CORE ADMIN ENDPOINTS (CAMS JWT + super_admin RBAC only)
 Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(function () {
     Route::get('/modules', [CoreAdminController::class, 'listModules']);
     Route::post('/modules/import-manifest', [CoreAdminController::class, 'importManifest']);
-    Route::get('/modules/health', [CoreAdminController::class, 'probeModuleHealth']);
     Route::post('/modules', [CoreAdminController::class, 'storeModule']);
     Route::put('/modules/{id}', [CoreAdminController::class, 'updateModule']);
     Route::delete('/modules/{id}', [CoreAdminController::class, 'deleteModule']);
@@ -46,9 +52,6 @@ Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(fun
     Route::post('/extensions', [CoreAdminController::class, 'storeExtension']);
     Route::put('/extensions/{id}/toggle', [CoreAdminController::class, 'toggleExtension']);
     Route::delete('/extensions/{id}', [CoreAdminController::class, 'deleteExtension']);
-
-    Route::get('/event-bus/logs', [CoreAdminController::class, 'getEventLogs']);
-    Route::get('/audit-logs', [CoreAdminController::class, 'getAuditLogs']);
 
     Route::get('/users', [UserAdminController::class, 'index']);
     Route::post('/users', [UserAdminController::class, 'store']);

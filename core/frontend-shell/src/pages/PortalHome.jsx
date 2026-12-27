@@ -49,8 +49,11 @@ export function PortalHome({ modules = [], defaultHomeModule = null, onRefresh }
           </p>
         </div>
 
-        <Link to="/admin/registry?tab=modules" className="mos-btn mos-btn-secondary">
-          <Sliders size={14} /> Manage Registry
+        <Link
+          to={isSuperAdmin ? '/admin/registry?tab=modules' : '/admin/registry?tab=health'}
+          className="mos-btn mos-btn-secondary"
+        >
+          <Sliders size={14} /> {isSuperAdmin ? 'Manage Registry' : 'Health & Logs'}
         </Link>
       </div>
 

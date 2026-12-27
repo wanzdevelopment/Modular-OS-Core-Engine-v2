@@ -10,15 +10,19 @@ services:
       SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
     volumes:
       - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./core/frontend-shell/dist:/usr/share/nginx/html/shell:ro
+      - ./dist/modules:/usr/share/nginx/html/modules:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
-      - nginx-proxy
+      - laravel-core
+      - realtime-gateway
     networks:
       - modular-net
 
   nginx-proxy:
-    ports: !reset []
+    profiles:
+      - dev-only
 
   laravel-core:
     environment:

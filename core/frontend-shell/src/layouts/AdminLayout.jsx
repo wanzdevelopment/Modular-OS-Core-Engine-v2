@@ -57,7 +57,7 @@ function AdminAccessGate({ currentUser }) {
               403 — Access Denied
             </h1>
             <p style={{ margin: '0 0 18px', fontSize: '12.5px', color: 'var(--text-1)', lineHeight: 1.55 }}>
-              Signed in as <code>{currentUser.email}</code> ({currentUser.globalRole}). Super Admin privilege is required to access this area.
+              Signed in as <code>{currentUser.email}</code> ({currentUser.globalRole}). Operator (<code>admin</code>) or <code>super_admin</code> privilege is required to access this area.
             </p>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <Link to="/" className="mos-btn mos-btn-secondary mos-btn-sm">
@@ -153,7 +153,11 @@ export function AdminLayout({ children }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [sidebarOpen]);
 
-  if (currentUser?.globalRole !== 'super_admin') {
+  const role = currentUser?.globalRole;
+  const isSuperAdmin = role === 'super_admin';
+  const isOperator = isSuperAdmin || role === 'admin';
+
+  if (!isOperator) {
     return <AdminAccessGate currentUser={currentUser} />;
   }
 
@@ -197,36 +201,40 @@ export function AdminLayout({ children }) {
           </div>
 
           <div>
-            <div className="mos-nav-group-label">Control Plane</div>
+            <div className="mos-nav-group-label">{isSuperAdmin ? 'Control Plane' : 'Operations'}</div>
             <div className="mos-nav-list">
-              <Link
-                to="/admin/registry?tab=modules"
-                className={`mos-nav-item ${isRegistry && tab === 'modules' ? 'is-active' : ''}`}
-              >
-                <Layers size={15} />
-                <span>Modules</span>
-              </Link>
-              <Link
-                to="/admin/registry?tab=extensions"
-                className={`mos-nav-item ${isRegistry && tab === 'extensions' ? 'is-active' : ''}`}
-              >
-                <Puzzle size={15} />
-                <span>Extensions</span>
-              </Link>
-              <Link
-                to="/admin/registry?tab=users"
-                className={`mos-nav-item ${isRegistry && tab === 'users' ? 'is-active' : ''}`}
-              >
-                <Users size={15} />
-                <span>Users</span>
-              </Link>
-              <Link
-                to="/admin/registry?tab=site"
-                className={`mos-nav-item ${isRegistry && tab === 'site' ? 'is-active' : ''}`}
-              >
-                <Globe size={15} />
-                <span>Site</span>
-              </Link>
+              {isSuperAdmin && (
+                <>
+                  <Link
+                    to="/admin/registry?tab=modules"
+                    className={`mos-nav-item ${isRegistry && tab === 'modules' ? 'is-active' : ''}`}
+                  >
+                    <Layers size={15} />
+                    <span>Modules</span>
+                  </Link>
+                  <Link
+                    to="/admin/registry?tab=extensions"
+                    className={`mos-nav-item ${isRegistry && tab === 'extensions' ? 'is-active' : ''}`}
+                  >
+                    <Puzzle size={15} />
+                    <span>Extensions</span>
+                  </Link>
+                  <Link
+                    to="/admin/registry?tab=users"
+                    className={`mos-nav-item ${isRegistry && tab === 'users' ? 'is-active' : ''}`}
+                  >
+                    <Users size={15} />
+                    <span>Users</span>
+                  </Link>
+                  <Link
+                    to="/admin/registry?tab=site"
+                    className={`mos-nav-item ${isRegistry && tab === 'site' ? 'is-active' : ''}`}
+                  >
+                    <Globe size={15} />
+                    <span>Site</span>
+                  </Link>
+                </>
+              )}
               <Link
                 to="/admin/registry?tab=health"
                 className={`mos-nav-item ${isRegistry && tab === 'health' ? 'is-active' : ''}`}

@@ -49,11 +49,12 @@ Example (see [cams/extension.json](../core/extensions/cams/extension.json)):
 ```
 
 ### `ExtensionServiceProvider` Behavior
-1. Calls `ExtensionRegistry::firstOrCreate(['identifier' => $identifier], ['name' => $name, 'is_active' => true])`.
-2. Loads `database/migrations/` if present.
-3. For `routes/api.php`: mounts under `$manifest['routes_prefix'] ?? "api/extensions/{$identifier}"` with **`['api', "ext.active:{$identifier}"]`** middleware. Disabling the extension in Control Plane blocks its API immediately without restarting containers.
-4. For `routes/web.php`: attaches `['web', "ext.active:{$identifier}"]`.
-5. For `listeners`: registers each binding with `Event::listen($eventName, $listenerClass)`.
+1. Dynamically registers a PSR-4 autoloader for `<extDir>/src/` (using `"namespace"` from `extension.json` if specified, otherwise `Extensions\<StudlyDirName>\`) — **zero `composer.json` edits required**.
+2. Calls `ExtensionRegistry::firstOrCreate(['identifier' => $identifier], ['name' => $name, 'is_active' => true])`.
+3. Loads `database/migrations/` if present.
+4. For `routes/api.php`: mounts under `$manifest['routes_prefix'] ?? "api/extensions/{$identifier}"` with **`['api', "ext.active:{$identifier}"]`** middleware. Disabling the extension in Control Plane blocks its API immediately without restarting containers.
+5. For `routes/web.php`: attaches `['web', "ext.active:{$identifier}"]`.
+6. For `listeners`: registers each binding with `Event::listen($eventName, $listenerClass)`.
 
 > Note: The `cams` core extension is protected (`PROTECTED_EXTENSION`) and cannot be disabled or deleted via the API or UI.
 

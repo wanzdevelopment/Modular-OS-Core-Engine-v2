@@ -40,7 +40,7 @@ export async function checkModuleAssetAccess(
   res,
   { redisCmd, jwtSecret = '', jwtIssuer = 'modular-os-kernel' }
 ) {
-  const moduleId = parseModuleAssetId(req.headers['x-original-uri']);
+  const moduleId = parseModuleAssetId(req.headers['x-original-uri'] || req.headers['x-forwarded-uri']);
   if (!moduleId) {
     res.writeHead(403);
     res.end();

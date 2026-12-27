@@ -71,9 +71,9 @@ export function DelegatedModuleLayout({ moduleConfig }) {
               ))}
             </nav>
           </div>
-          {isSuperAdmin && (
-            <button type="button" onClick={() => navigate('/admin/registry')} className="mos-btn mos-btn-secondary mos-btn-sm">
-              Control Plane
+          {(isSuperAdmin || isPrivileged) && (
+            <button type="button" onClick={() => navigate(isSuperAdmin ? '/admin/registry' : '/admin/hub')} className="mos-btn mos-btn-secondary mos-btn-sm">
+              {isSuperAdmin ? 'Control Plane' : 'Portal Hub'}
             </button>
           )}
         </header>
@@ -82,16 +82,16 @@ export function DelegatedModuleLayout({ moduleConfig }) {
       <div style={{ flex: 1, position: 'relative', minHeight: 0 }}>
         <UniversalModuleLoader moduleConfig={moduleConfig} fullscreen={true} />
 
-        {isSuperAdmin && navItems.length === 0 && (
+        {isPrivileged && navItems.length === 0 && (
           <div style={{ position: 'fixed', bottom: '16px', right: '16px', zIndex: 999999 }}>
             <button
               type="button"
-              onClick={() => navigate('/admin/registry')}
-              title="Open ModularOS Control Plane"
+              onClick={() => navigate(isSuperAdmin ? '/admin/registry' : '/admin/hub')}
+              title={isSuperAdmin ? 'Open ModularOS Control Plane' : 'Open Portal Hub'}
               className="mos-dock-btn"
             >
               <span className="mos-dock-square" />
-              <span className="mos-dock-label">Control Plane</span>
+              <span className="mos-dock-label">{isSuperAdmin ? 'Control Plane' : 'Portal Hub'}</span>
             </button>
           </div>
         )}

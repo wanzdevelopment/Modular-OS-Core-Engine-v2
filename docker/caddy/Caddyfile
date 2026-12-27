@@ -1,11 +1,54 @@
 {$SITE_DOMAIN} {
+    encode zstd gzip
+
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
         -Server
     }
 
-    reverse_proxy nginx-proxy:80 {
-        header_up X-Forwarded-Proto {scheme}
-        header_up X-Forwarded-For {remote_host}
+    handle /api/core/events/stream {
+        rewrite * /events/stream
+        reverse_proxy realtime-gateway:8081 {
+            flush_interval -1
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    handle_path /api/core/* {
+        rewrite * /api{uri}
+        reverse_proxy laravel-core:8000 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    handle /api/modules/* {
+        reverse_proxy realtime-gateway:8081 {
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    handle /modules/* {
+        forward_auth realtime-gateway:8081 {
+            uri /internal/module-access
+            header_up X-Original-URI {uri}
+        }
+        root * /usr/share/nginx/html
+        file_server
+    }
+
+    handle {
+        header X-Frame-Options "SAMEORIGIN"
+        header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self'; frame-src 'self' http: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        root * /usr/share/nginx/html/shell
+        try_files {path} {path}/ /index.html
+        file_server
     }
 }
