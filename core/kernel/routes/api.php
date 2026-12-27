@@ -20,7 +20,8 @@ Route::get('/health', [ModuleRegistryController::class, 'health']);
 Route::get('/bootstrap', [ModuleRegistryController::class, 'bootstrap']);
 
 // 1b. SINGLE-USE SSE TICKET & SCOPED MODULE TOKEN (CAMS JWT required)
-Route::post('/events/ticket', [EventBusController::class, 'issueSseTicket'])->middleware(['cams.auth']);
+Route::post('/events/ticket', [EventBusController::class, 'issueSseTicket'])
+    ->middleware(['cams.auth', 'throttle:30,1,sse-ticket']);
 Route::post('/modules/{moduleId}/token', [ModuleRegistryController::class, 'issueModuleToken'])
     ->middleware(['cams.auth', 'throttle:30,1,module-token']);
 
@@ -30,14 +31,14 @@ Route::middleware([GatekeeperMiddleware::class])->group(function () {
 });
 
 // 3a. READ-ONLY OBSERVABILITY (admin + super_admin)
-Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin,admin'])->group(function () {
+Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin,admin', 'throttle:120,1,admin-api'])->group(function () {
     Route::get('/modules/health', [CoreAdminController::class, 'probeModuleHealth']);
     Route::get('/event-bus/logs', [CoreAdminController::class, 'getEventLogs']);
     Route::get('/audit-logs', [CoreAdminController::class, 'getAuditLogs']);
 });
 
 // 3b. CORE ADMIN ENDPOINTS (CAMS JWT + super_admin RBAC only)
-Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin'])->group(function () {
+Route::prefix('admin')->middleware(['cams.auth', 'role:super_admin', 'throttle:120,1,admin-api'])->group(function () {
     Route::get('/modules', [CoreAdminController::class, 'listModules']);
     Route::post('/modules/import-manifest', [CoreAdminController::class, 'importManifest']);
     Route::post('/modules', [CoreAdminController::class, 'storeModule']);

@@ -4,11 +4,11 @@
 
 | Layer | Enforcement |
 | :--- | :--- |
-| Edge TLS (Production) | Caddy auto-TLS, `Strict-Transport-Security: max-age=31536000; includeSubDomains`, strips `Server` header |
-| Nginx Gateway | `server_tokens off`, gzip, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, CSP (`script-src 'self'`, `object-src 'none'`), body caps (`16k` auth/ticket, `256k` API), isolated rate limits (`api_limit` `30r/s`, `auth_limit` `20r/m`, `ticket_limit` `10r/m`) |
+| Edge TLS (Production) | Caddy auto-TLS, `Strict-Transport-Security: max-age=31536000; includeSubDomains`, strips `Server` header, `request_body { max_size 16KB / 256KB }`, `Access-Control-Allow-Origin: *` on `/modules/*` |
+| Nginx Gateway | `server_tokens off`, gzip, `limit_req_status 429`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`, CSP (`script-src 'self'`, `object-src 'none'`), `Access-Control-Allow-Origin: *` on `/modules/*` (without credentials), body caps (`16k` auth/ticket, `256k` API), isolated rate limits (`api_limit` `30r/s`, `auth_limit` `20r/m`, `ticket_limit` `10r/m`) |
 | Static Bundle Gate | Fail-closed `auth_request /_internal/module-access` on `/modules/*` (unregistered/disabled → `403`, private missing/revoked token → `401`) |
 | Dynamic BFF Proxy | Strips spoofed `x-modular-user-*` headers, verifies JWT + Redis revocation, enforces CSRF on cookie mutations |
-| CAMS Auth | HttpOnly `SameSite=Lax`/`Strict` cookies, SHA-256 rotating refresh tokens + reuse detection, millisecond revocation (`iat_ms`), separate throttle buckets (`cams-login`, `cams-refresh`, `cams-password`) |
+| CAMS Auth | HttpOnly `SameSite=Lax`/`Strict` cookies, SHA-256 rotating refresh tokens + reuse detection (`lockForUpdate()`), refresh-only `/logout` revocation (CSRF-guarded), millisecond revocation (`iat_ms`), Kernel throttle buckets (`cams-login`, `cams-refresh`, `cams-password`, `sse-ticket`, `module-token`, `admin-api`) |
 | M2M Gatekeeper | Canonical `HMAC-SHA256`, `X-Timestamp` (default skew `60s`), `X-Nonce` (TTL `180s`, stored **after** signature check), Event ACLs, reserved prefix blocking |
 | SSRF Guard | Validates `backend_url`/`health_url` against `ALLOWED_BACKEND_HOSTS` (default `*-api`), blocks internal hosts, resolves DNS against private/metadata IPs, `withoutRedirecting()`, capped probe response size |
 
@@ -82,7 +82,7 @@ External callers reach Kernel routes under `/api/core` (e.g., `/api/core/bootstr
 | `POST` | `/send` | `cams.auth`, `role:super_admin,admin` | Sends a targeted or broadcast notification |
 
 ### CAMS (`/extensions/cams`)
-See the full table in [CAMS Integration Guide](cams-integration.md#4-cams-http--customevent-reference).
+`POST /extensions/cams/logout` works even when the short-lived access cookie has expired (still enforces CSRF on cookie requests) so refresh token families are always revoked and cookies cleared. See the full table in [CAMS Integration Guide](cams-integration.md#4-cams-http--customevent-reference).
 
 ### Admin Control Plane (`/admin`, `role:super_admin`; read-only observability also allows `admin`)
 
