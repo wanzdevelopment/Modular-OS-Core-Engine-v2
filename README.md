@@ -140,6 +140,9 @@ Set `SITE_DOMAIN=your-domain.com` in `.env` (DNS `A`/`AAAA` pointing to your ser
 ```bash
 npm run build:all
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose exec laravel-core php artisan migrate --force
+docker compose exec laravel-core php artisan cams:create-admin admin@your-domain.com
+docker compose exec laravel-core php artisan modules:sync-redis
 ```
 
 ## License

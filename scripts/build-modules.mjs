@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const MODULE_ID_RE = /^[a-z0-9][a-z0-9\-_]*$/;
@@ -40,12 +40,11 @@ export function stageModules({ modulesDir, outDir, runBuild = true }) {
 
     if (fs.existsSync(frontendPkg)) {
       if (runBuild) {
-        const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-        execFileSync(npmCmd, ['run', 'build'], {
-          cwd: frontendDir,
-          stdio: 'inherit',
-          shell: process.platform === 'win32',
-        });
+        if (process.platform === 'win32') {
+          execSync('npm run build', { cwd: frontendDir, stdio: 'inherit' });
+        } else {
+          execFileSync('npm', ['run', 'build'], { cwd: frontendDir, stdio: 'inherit' });
+        }
       }
       if (!fs.existsSync(frontendDist)) {
         throw new Error(`Expected built frontend dist directory at ${frontendDist}`);
