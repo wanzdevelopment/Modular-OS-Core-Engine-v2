@@ -19,4 +19,5 @@ Route::middleware(['cams.auth'])->group(function () {
     Route::get('/me', [CamsAuthController::class, 'me']);
     Route::post('/logout', [CamsAuthController::class, 'logout']);
     Route::post('/profile/update', [CamsAuthController::class, 'updateProfile']);
+    Route::post('/password', [CamsAuthController::class, 'changePassword'])->middleware('throttle:10,1,cams-password');
 });

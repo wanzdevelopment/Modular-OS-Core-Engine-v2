@@ -131,6 +131,17 @@ Backend audit & PHPUnit suite (inside Docker):
 docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && composer audit --locked && vendor/bin/phpunit --testdox"
 ```
 
+---
+
+## Production HTTPS Deployment
+
+Set `SITE_DOMAIN=your-domain.com` in `.env` (DNS `A`/`AAAA` pointing to your server), ensure `CAMS_SUPERADMIN_ENABLED=false` after creating your initial admin account, then launch with the Caddy auto-TLS override (closes direct host port 80 on Nginx, enables HSTS, `COOKIE_SECURE=true`, and `APP_ENV=production`):
+
+```bash
+npm run build:all
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
 ## License
 
 MIT

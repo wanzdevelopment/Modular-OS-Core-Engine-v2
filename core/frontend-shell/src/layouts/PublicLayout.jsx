@@ -91,9 +91,16 @@ export function PublicLayout({ children }) {
 
           {currentUser ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '12px', color: 'var(--text-1)', whiteSpace: 'nowrap' }}>
+              <button
+                type="button"
+                className="mos-btn mos-btn-ghost mos-btn-sm"
+                title="Account settings"
+                aria-label="Account settings"
+                onClick={() => window.dispatchEvent(new CustomEvent('MODULAR_OS_OPEN_PROFILE'))}
+                style={{ whiteSpace: 'nowrap' }}
+              >
                 {currentUser.displayName || currentUser.email}
-              </span>
+              </button>
               <button
                 type="button"
                 onClick={handleLogout}

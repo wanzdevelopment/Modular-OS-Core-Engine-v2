@@ -74,6 +74,12 @@ async function run() {
     await page.locator('.mos-sidebar').waitFor({ state: 'visible', timeout: 10000 });
     assert.ok((await page.locator('body').innerText()).includes('Control Plane'), 'Authenticated admin must see Control Plane');
 
+    await page.locator('button[aria-label="Account settings"]').click();
+    await page.locator('#profile-display-name').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('#profile-current-password').waitFor({ state: 'visible', timeout: 5000 });
+    await page.locator('button[aria-label="Close"]').click();
+    await page.locator('#profile-display-name').waitFor({ state: 'hidden', timeout: 5000 });
+
     await page.goto(`${BASE_URL}/admin/hub`, { waitUntil: 'networkidle' });
     assert.ok((await page.locator('body').innerText()).includes('Portal Hub'), 'Authenticated admin must see Portal Hub');
 

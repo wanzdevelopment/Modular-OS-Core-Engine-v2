@@ -235,4 +235,75 @@ class CamsAuthControllerTest extends TestCase
 
         $user->delete();
     }
+
+    public function test_change_password_validates_current_revokes_old_sessions_and_reissues_cookies(): void
+    {
+        $user = User::create([
+            'email' => 'testuser@modular-os.internal',
+            'password' => Hash::make('OldStrongPass123!'),
+            'display_name' => 'Password Tester',
+            'global_role' => 'user',
+            'status' => 'active',
+        ]);
+
+        $oldToken = app(JwtTokenService::class)->issue($user)['token'];
+
+        // Wrong current password
+        $this->withHeader('Authorization', 'Bearer ' . $oldToken)
+            ->postJson('/api/extensions/cams/password', [
+                'current_password' => 'WrongPass123!',
+                'new_password' => 'NewStrongPass456!',
+                'new_password_confirmation' => 'NewStrongPass456!',
+            ])
+            ->assertStatus(422);
+
+        // Short password / missing confirmation
+        $this->withHeader('Authorization', 'Bearer ' . $oldToken)
+            ->postJson('/api/extensions/cams/password', [
+                'current_password' => 'OldStrongPass123!',
+                'new_password' => 'short',
+            ])
+            ->assertStatus(422);
+
+        // Valid change revokes old token and issues fresh HttpOnly cookies
+        $res = $this->withHeader('Authorization', 'Bearer ' . $oldToken)
+            ->postJson('/api/extensions/cams/password', [
+                'current_password' => 'OldStrongPass123!',
+                'new_password' => 'NewStrongPass456!',
+                'new_password_confirmation' => 'NewStrongPass456!',
+            ])
+            ->assertStatus(200)
+            ->assertJson(['success' => true]);
+
+        $newAccess = collect($res->headers->getCookies())->first(fn($c) => $c->getName() === 'mos_access_token');
+        $newRefresh = collect($res->headers->getCookies())->first(fn($c) => $c->getName() === 'mos_refresh_token');
+        $this->assertNotNull($newAccess);
+        $this->assertNotNull($newRefresh);
+        $this->assertTrue($newAccess->isHttpOnly());
+        $this->assertTrue($newRefresh->isHttpOnly());
+
+        // Old access token is revoked
+        $this->withHeader('Authorization', 'Bearer ' . $oldToken)
+            ->getJson('/api/extensions/cams/me')
+            ->assertStatus(401);
+
+        // Newly issued access cookie stays valid
+        $this->call('GET', '/api/extensions/cams/me', [], ['mos_access_token' => $newAccess->getValue()], [], ['HTTP_ACCEPT' => 'application/json'])
+            ->assertStatus(200)
+            ->assertJsonPath('user.email', 'testuser@modular-os.internal');
+
+        // Old password fails, new password succeeds
+        $this->flushHeaders();
+        $this->postJson('/api/extensions/cams/login', [
+            'email' => 'testuser@modular-os.internal',
+            'password' => 'OldStrongPass123!',
+        ])->assertStatus(401);
+
+        $this->postJson('/api/extensions/cams/login', [
+            'email' => 'testuser@modular-os.internal',
+            'password' => 'NewStrongPass456!',
+        ])->assertStatus(200);
+
+        $user->delete();
+    }
 }

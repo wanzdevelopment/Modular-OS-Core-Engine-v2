@@ -277,8 +277,8 @@ class CamsAuthController extends Controller
             $user->display_name = $validated['displayName'];
         }
 
-        if (!empty($validated['avatar'])) {
-            $user->avatar = $validated['avatar'];
+        if (array_key_exists('avatar', $validated)) {
+            $user->avatar = $validated['avatar'] ?: null;
         }
 
         $user->save();
@@ -301,5 +301,50 @@ class CamsAuthController extends Controller
             'message' => 'Hồ sơ đã cập nhật và đồng bộ toàn hệ sinh thái.',
             'user' => $this->formatUser($user),
         ]);
+    }
+
+    /**
+     * POST /api/extensions/cams/password
+     */
+    public function changePassword(Request $request)
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'current_password' => 'required|string',
+            'new_password' => 'required|string|min:10|max:128|confirmed',
+        ]);
+
+        if (!Hash::check($validated['current_password'], $user->password)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Mật khẩu hiện tại không chính xác.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $user->password = Hash::make($validated['new_password']);
+        $user->save();
+
+        // Revoke all existing sessions first so the newly issued token stays valid (iat_ms > revokedBefore).
+        $this->jwt->revokeAllForUser($user->id);
+        $access = $this->jwt->issue($user);
+        $refresh = $this->jwt->issueRefreshToken($user, null, $request->ip());
+
+        $response = response()->json([
+            'success' => true,
+            'message' => 'Đã đổi mật khẩu và đăng xuất các phiên khác.',
+            'expires_in' => $access['expires_in'],
+            'user' => $this->formatUser($user),
+        ]);
+
+        return $this->attachAuthCookies(
+            $response,
+            $request,
+            $access['token'],
+            $access['expires_in'],
+            $refresh['token'],
+            $refresh['expires_in']
+        );
     }
 }

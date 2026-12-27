@@ -1,0 +1,34 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: modular-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - nginx-proxy
+    networks:
+      - modular-net
+
+  nginx-proxy:
+    ports: !reset []
+
+  laravel-core:
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      COOKIE_SECURE: "true"
+      CAMS_SUPERADMIN_ENABLED: "false"
+      APP_URL: https://${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
+      CORS_ALLOWED_ORIGINS: https://${SITE_DOMAIN:?Set SITE_DOMAIN in .env}
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}

@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -57,7 +57,9 @@ jobs:
           EOF
 
       - name: Build & Start Stack
-        run: docker compose up -d --build
+        run: |
+          SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          docker compose up -d --build
 
       - name: Wait for MySQL & Redis Healthchecks
         run: |

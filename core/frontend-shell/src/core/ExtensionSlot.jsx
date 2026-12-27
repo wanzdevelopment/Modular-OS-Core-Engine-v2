@@ -3,11 +3,13 @@ import { CoreAuth, CoreBridge } from '@modular-os/bridge';
 import { useBootstrap } from './BootstrapContext';
 import { isSafeModuleUrl } from './moduleUrl';
 import { GlobalLoginModal } from '../../../extensions/cams/frontend/GlobalLoginModal.jsx';
+import { ProfileModal } from '../../../extensions/cams/frontend/ProfileModal.jsx';
 import { NotificationBell } from '../../../extensions/notification-center/frontend/NotificationBell.jsx';
 
 const SLOT_REGISTRY = {
   'global-overlay': [
-    { id: 'cams', Component: GlobalLoginModal },
+    { id: 'cams', key: 'cams-login', Component: GlobalLoginModal },
+    { id: 'cams', key: 'cams-profile', Component: ProfileModal },
   ],
   'header-right': [
     { id: 'notification-center', Component: NotificationBell },
@@ -90,8 +92,8 @@ export function ExtensionSlot({ slot }) {
 
   return (
     <>
-      {builtIns.map(({ id, Component }) => (
-        <Component key={id} />
+      {builtIns.map(({ id, key, Component }) => (
+        <Component key={key || id} />
       ))}
       {runtimeExts.map((ext) => (
         <RuntimeExtensionMount key={ext.identifier} extension={ext} slot={slot} />

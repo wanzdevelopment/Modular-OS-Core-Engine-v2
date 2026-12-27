@@ -95,7 +95,13 @@ export function Header({ onToggleSidebar }) {
 
         {currentUser ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <div className="mos-user-btn">
+            <button
+              type="button"
+              className="mos-user-btn"
+              title="Account settings"
+              aria-label="Account settings"
+              onClick={() => window.dispatchEvent(new CustomEvent('MODULAR_OS_OPEN_PROFILE'))}
+            >
               {currentUser.avatar ? (
                 <img src={currentUser.avatar} alt={currentUser.displayName} />
               ) : (
@@ -127,7 +133,7 @@ export function Header({ onToggleSidebar }) {
               )}
               <span className="mos-user-name" style={{ fontWeight: 500 }}>{currentUser.displayName}</span>
               <span className="mos-tag">{currentUser.globalRole}</span>
-            </div>
+            </button>
 
             <button
               type="button"
