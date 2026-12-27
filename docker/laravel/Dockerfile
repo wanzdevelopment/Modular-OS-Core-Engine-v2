@@ -4,11 +4,13 @@ RUN apk add --no-cache \
     curl \
     unzip \
     oniguruma \
+    libpq \
     && apk add --no-cache --virtual .build-deps \
     oniguruma-dev \
+    postgresql-dev \
     linux-headers \
     $PHPIZE_DEPS \
-    && docker-php-ext-install pdo_mysql mbstring pcntl bcmath sockets \
+    && docker-php-ext-install pdo_mysql pdo_pgsql mbstring pcntl bcmath sockets \
     && pecl install redis \
     && docker-php-ext-enable redis \
     && apk del .build-deps

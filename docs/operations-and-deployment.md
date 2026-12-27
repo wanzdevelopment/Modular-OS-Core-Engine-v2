@@ -6,7 +6,7 @@ Copy from [.env.example](../.env.example) before running. **Never commit `.env`.
 
 | Variable | Default | Notes |
 | :--- | :--- | :--- |
-| `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `REDIS_PASSWORD` | *(required)* | Strong random passwords |
+| `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `REDIS_PASSWORD` | *(required)* | Strong random passwords (`DB_ROOT_PASSWORD` for MySQL/MariaDB; legacy `MYSQL_*` names still work as fallbacks) |
 | `APP_KEY` | *(required)* | `base64:...` format |
 | `JWT_SECRET` | *(required)* | Minimum **32 characters** (`realtime-gateway` exits immediately if shorter) |
 | `JWT_TTL_SECONDS` / `REFRESH_TTL_SECONDS` | `900` / `604800` | Access token (15m) and refresh token (7d) lifetimes |
@@ -39,7 +39,26 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
 
 # 3. Start the stack
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
 
+## 2b. Choosing a Database Engine (MySQL / MariaDB / PostgreSQL)
+
+The kernel image includes both `pdo_mysql` and `pdo_pgsql`, and all migrations/models are database-agnostic. Switch engines using Compose override files (can be combined with `docker-compose.prod.yml`):
+
+| Engine | Image | Host Bind (dev) | Compose Command |
+| :--- | :--- | :--- | :--- |
+| MySQL *(default)* | `mysql:8.0` | `127.0.0.1:3307` | `docker compose up -d --build` |
+| MariaDB | `mariadb:11.4` | `127.0.0.1:3308` | `docker compose -f docker-compose.yml -f docker-compose.mariadb.yml up -d --build` |
+| PostgreSQL | `postgres:16-alpine` | `127.0.0.1:5432` | `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build` |
+
+Example with PostgreSQL + Caddy auto-TLS:
+```bash
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml up -d --build
+```
+
+*(Override files disable the default `mysql` service via the `mysql-only` profile. After switching database engines on an existing install, run `php artisan migrate --force`, create your admin account, and run `php artisan modules:sync-redis`.)*
+
+```bash
 # 4. Migrate, create the initial super_admin (hidden password prompt), and sync Redis
 docker compose exec laravel-core php artisan migrate --force
 docker compose exec laravel-core php artisan cams:create-admin admin@your-domain.com

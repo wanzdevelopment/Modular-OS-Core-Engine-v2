@@ -116,6 +116,7 @@ class ModuleRegistryController extends Controller
             'php_version' => PHP_VERSION,
             'timestamp' => now()->toIso8601String(),
             'database' => 'disconnected',
+            'database_driver' => DB::connection()->getDriverName(),
             'redis' => 'disconnected',
         ];
 

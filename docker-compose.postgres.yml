@@ -1,0 +1,38 @@
+services:
+  mysql:
+    profiles:
+      - mysql-only
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: modular-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-${MYSQL_DATABASE:-modular_os_db}}
+      POSTGRES_USER: ${DB_USERNAME:-${MYSQL_USER:-modular_user}}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-${MYSQL_PASSWORD:?Set DB_PASSWORD or MYSQL_PASSWORD in .env}}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - modular-net
+
+  laravel-core:
+    environment:
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      redis-broker:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

@@ -59,6 +59,10 @@ jobs:
       - name: Build & Start Stack
         run: |
           SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.mariadb.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.postgres.yml config -q
+          SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-compose.prod.yml config -q
+          SITE_DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml config -q
           docker compose up -d --build
 
       - name: Wait for MySQL & Redis Healthchecks

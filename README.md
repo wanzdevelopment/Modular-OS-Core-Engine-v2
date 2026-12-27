@@ -59,13 +59,15 @@ Full index at [**docs/README.md**](docs/README.md):
 ```bash
 cp .env.example .env
 ```
-Fill in strong values for `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `REDIS_PASSWORD`, `APP_KEY` (`base64:...`), `JWT_SECRET` (minimum 32 chars), and `STARTER_EMITTER_SECRET`. Optionally set `CAMS_SUPERADMIN_ENABLED=true` and `CAMS_SUPERADMIN_PASSWORD` for the initial Super Admin account (disable after first login in production).
+Fill in strong values for `DB_PASSWORD` (and `DB_ROOT_PASSWORD` for MySQL/MariaDB; legacy `MYSQL_*` aliases remain supported), `REDIS_PASSWORD`, `APP_KEY` (`base64:...`), `JWT_SECRET` (minimum 32 chars), and `STARTER_EMITTER_SECRET`. Optionally set `CAMS_SUPERADMIN_ENABLED=true` and `CAMS_SUPERADMIN_PASSWORD` for the initial Super Admin account (disable after first login in production).
 
 ### 2. Build Frontend Workspaces & Start Stack
 ```bash
 npm install
 npm run build:all
-docker compose up -d --build
+docker compose up -d --build                                     # MySQL 8.0 (default)
+# docker compose -f docker-compose.yml -f docker-compose.mariadb.yml up -d --build   # MariaDB 11.4
+# docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build  # PostgreSQL 16
 ```
 
 ### 3. Migrate & Seed Kernel Database

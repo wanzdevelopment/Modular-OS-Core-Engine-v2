@@ -434,6 +434,7 @@ class CoreAdminControllerTest extends TestCase
                 ->assertStatus(200);
             $this->assertArrayHasKey('checks', $adminHealth->json());
             $this->assertSame('connected', $adminHealth->json('checks.database'));
+            $this->assertContains($adminHealth->json('checks.database_driver'), ['mysql', 'mariadb', 'pgsql', 'sqlite']);
         } finally {
             if (isset($prevHome) && $prevHome) {
                 $prevHome->is_default_home = true;

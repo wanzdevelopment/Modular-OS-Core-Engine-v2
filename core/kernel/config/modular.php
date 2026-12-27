@@ -47,10 +47,14 @@ return [
         'blocked_backend_hosts' => [
             'localhost',
             'mysql',
+            'mariadb',
+            'postgres',
+            'postgresql',
             'redis-broker',
             'laravel-core',
             'realtime-gateway',
             'nginx-proxy',
+            'caddy',
         ],
     ],
 ];
