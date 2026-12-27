@@ -1,11 +1,132 @@
 import React, { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { CoreAuth } from '@modular-os/bridge';
-import { Activity, ExternalLink, Globe, Layers, LayoutGrid, Puzzle, Users, X } from 'lucide-react';
+import { Activity, ArrowLeft, ExternalLink, Globe, Layers, LayoutGrid, Loader2, Lock, LogOut, Puzzle, Users, X } from 'lucide-react';
+import { api } from '../api/apiClient';
 import { Header } from '../components/Header';
 import { BrandMark } from '../components/BrandMark';
 import { useBootstrap } from '../core/BootstrapContext';
 import { ExtensionSlot } from '../core/ExtensionSlot';
+
+function AdminAccessGate({ currentUser }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setIsSubmitting(true);
+    setErrorMessage('');
+    try {
+      const data = await api.post('/extensions/cams/login', { email, password });
+      if (!data?.success) throw new Error(data?.message || 'Authentication failed.');
+      CoreAuth.setUser(data.user);
+      setPassword('');
+    } catch (err) {
+      setErrorMessage(err.message || 'Authentication failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await api.post('/extensions/cams/logout');
+    } catch {
+      // Ignore already-expired errors during logout
+    } finally {
+      CoreAuth.clearSession();
+    }
+  };
+
+  return (
+    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: '24px', background: 'var(--bg-0)' }}>
+      <div className="mos-panel" style={{ width: '100%', maxWidth: '380px', padding: '24px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>
+          <BrandMark to="/" />
+          <span className="mos-status is-muted">
+            <Lock size={11} />
+            restricted
+          </span>
+        </div>
+
+        {currentUser ? (
+          <div>
+            <h1 style={{ margin: '0 0 6px', fontSize: '16px', fontWeight: 600, color: 'var(--text-0)' }}>
+              403 — Access Denied
+            </h1>
+            <p style={{ margin: '0 0 18px', fontSize: '12.5px', color: 'var(--text-1)', lineHeight: 1.55 }}>
+              Signed in as <code>{currentUser.email}</code> ({currentUser.globalRole}). Super Admin privilege is required to access this area.
+            </p>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Link to="/" className="mos-btn mos-btn-secondary mos-btn-sm">
+                <ArrowLeft size={13} /> Back to Site
+              </Link>
+              <button type="button" onClick={handleSignOut} className="mos-btn mos-btn-danger mos-btn-sm">
+                <LogOut size={13} /> Sign Out
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div>
+              <h1 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 600, color: 'var(--text-0)' }}>
+                Administrator Sign In
+              </h1>
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-2)' }}>
+                Authenticate with CAMS to continue.
+              </p>
+            </div>
+
+            {errorMessage && (
+              <div className="mos-callout is-err" style={{ marginBottom: 0, padding: '8px 12px', fontSize: '12.5px' }}>
+                {errorMessage}
+              </div>
+            )}
+
+            <div>
+              <label className="mos-label" htmlFor="admin-gate-email">Email</label>
+              <input
+                id="admin-gate-email"
+                type="email"
+                required
+                autoComplete="username"
+                placeholder="name@domain"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="mos-input"
+              />
+            </div>
+
+            <div>
+              <label className="mos-label" htmlFor="admin-gate-password">Password</label>
+              <input
+                id="admin-gate-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="mos-input"
+              />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '4px' }}>
+              <Link to="/" className="mos-btn mos-btn-ghost mos-btn-sm">
+                <ArrowLeft size={13} /> Back to Site
+              </Link>
+              <button type="submit" disabled={isSubmitting} className="mos-btn mos-btn-primary mos-btn-sm">
+                {isSubmitting ? <Loader2 size={13} className="animate-spin" /> : 'Sign In'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function AdminLayout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -31,6 +152,10 @@ export function AdminLayout({ children }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [sidebarOpen]);
+
+  if (currentUser?.globalRole !== 'super_admin') {
+    return <AdminAccessGate currentUser={currentUser} />;
+  }
 
   const tab = new URLSearchParams(location.search).get('tab') || 'modules';
   const isHub = location.pathname === '/admin/hub';

@@ -377,4 +377,69 @@ class CoreAdminControllerTest extends TestCase
             ExtensionRegistry::where('identifier', $identifier)->delete();
         }
     }
+
+    public function test_bootstrap_and_health_hide_private_data_from_guests(): void
+    {
+        $privateMod = ModuleRegistry::create([
+            'module_id' => 'private-vault-' . time(),
+            'name' => 'Private Vault',
+            'frontend_type' => 'iframe',
+            'remote_entry_url' => '/modules/private-vault/index.html',
+            'secret_key_encrypted' => 'mos_private_vault_secret_1234567890',
+            'secret_key_preview' => 'mos_priv...7890',
+            'requires_auth' => true,
+            'is_active' => true,
+            'is_default_home' => false,
+        ]);
+
+        try {
+            // Save previous default home to restore cleanly
+            $prevHome = ModuleRegistry::where('is_default_home', true)->first();
+            if ($prevHome) {
+                $prevHome->is_default_home = false;
+                $prevHome->save();
+            }
+            $privateMod->is_default_home = true;
+            $privateMod->save();
+
+            // Guest /api/bootstrap hides requires_auth modules and strips default_home URL/frontend_type
+            $guestBoot = $this->getJson('/api/bootstrap')->assertStatus(200);
+            $this->assertNull(collect($guestBoot->json('modules'))->firstWhere('module_id', $privateMod->module_id));
+            $guestHome = $guestBoot->json('default_home');
+            $this->assertSame($privateMod->module_id, $guestHome['module_id']);
+            $this->assertTrue($guestHome['requires_auth']);
+            $this->assertArrayNotHasKey('remote_entry_url', $guestHome);
+            $this->assertArrayNotHasKey('frontend_type', $guestHome);
+            $this->assertNull(collect($guestBoot->json('extensions'))->firstWhere('identifier', 'notification-center'));
+
+            // Guest /api/health omits checks/php_version
+            $guestHealth = $this->getJson('/api/health')->assertStatus(200);
+            $this->assertSame('ok', $guestHealth->json('status'));
+            $this->assertArrayNotHasKey('checks', $guestHealth->json());
+
+            // Regular user /api/health also omits checks
+            $userHealth = $this->getJson('/api/health', ['Authorization' => 'Bearer ' . $this->userToken])
+                ->assertStatus(200);
+            $this->assertArrayNotHasKey('checks', $userHealth->json());
+
+            // Authenticated /api/bootstrap includes private module and its remote_entry_url
+            $authBoot = $this->getJson('/api/bootstrap', $this->adminHeaders())
+                ->assertStatus(200);
+            $authMod = collect($authBoot->json('modules'))->firstWhere('module_id', $privateMod->module_id);
+            $this->assertNotNull($authMod);
+            $this->assertSame('/modules/private-vault/index.html', $authMod['remote_entry_url']);
+
+            // Super admin /api/health includes checks
+            $adminHealth = $this->getJson('/api/health', $this->adminHeaders())
+                ->assertStatus(200);
+            $this->assertArrayHasKey('checks', $adminHealth->json());
+            $this->assertSame('connected', $adminHealth->json('checks.database'));
+        } finally {
+            if (isset($prevHome) && $prevHome) {
+                $prevHome->is_default_home = true;
+                $prevHome->save();
+            }
+            $privateMod->delete();
+        }
+    }
 }

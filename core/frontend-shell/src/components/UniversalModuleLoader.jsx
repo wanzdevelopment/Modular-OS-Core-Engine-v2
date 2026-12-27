@@ -94,21 +94,6 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
     return () => window.removeEventListener('message', handleIframeBridge);
   }, [frontend_type]);
 
-  if (!isUrlSafe) {
-    return (
-      <div style={{ maxWidth: '600px', margin: '32px auto' }}>
-        <div className="mos-callout is-err">
-          <div>
-            <strong style={{ display: 'block', marginBottom: '4px' }}>Blocked module entry URL</strong>
-            <span style={{ color: 'var(--text-1)', fontSize: '12.5px' }}>
-              Entry URL for <code>{module_id}</code> failed origin allowlist validation.
-            </span>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   if (requires_auth && !isAuthenticated) {
     return (
       <div style={{ maxWidth: '520px', margin: '32px auto' }}>
@@ -122,6 +107,21 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
           <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-sm">
             Sign In
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isUrlSafe) {
+    return (
+      <div style={{ maxWidth: '600px', margin: '32px auto' }}>
+        <div className="mos-callout is-err">
+          <div>
+            <strong style={{ display: 'block', marginBottom: '4px' }}>Blocked module entry URL</strong>
+            <span style={{ color: 'var(--text-1)', fontSize: '12.5px' }}>
+              Entry URL for <code>{module_id}</code> failed origin allowlist validation.
+            </span>
+          </div>
         </div>
       </div>
     );

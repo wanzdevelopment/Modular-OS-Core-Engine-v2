@@ -3,9 +3,11 @@ import { Routes, Route, useParams, Navigate, Link } from 'react-router-dom';
 import { ArrowLeft, Loader2, Sliders } from 'lucide-react';
 import { CoreAuth } from '@modular-os/bridge';
 import { PortalHome } from '../pages/PortalHome';
+import { PublicHome } from '../pages/PublicHome';
 import { AdminDashboard } from '../pages/AdminDashboard';
 import { UniversalModuleLoader } from '../components/UniversalModuleLoader';
 import { AdminLayout } from '../layouts/AdminLayout';
+import { PublicLayout } from '../layouts/PublicLayout';
 import { DelegatedModuleLayout } from '../layouts/DelegatedModuleLayout';
 import { useBootstrap } from '../core/BootstrapContext';
 import { TYPE_TAG_CLASS } from '../components/admin/adminStyles';
@@ -14,6 +16,7 @@ function ModuleRouteWrapper({ modules, site }) {
   const { moduleId } = useParams();
   const user = CoreAuth.getUser();
   const isPrivileged = user?.globalRole === 'super_admin' || user?.globalRole === 'admin';
+  const isSuperAdmin = user?.globalRole === 'super_admin';
   const moduleConfig = modules.find((m) => m.module_id === moduleId);
 
   if (site?.maintenance_mode && !isPrivileged) {
@@ -27,7 +30,7 @@ function ModuleRouteWrapper({ modules, site }) {
             </span>
           </div>
           <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-secondary mos-btn-sm">
-            Admin Sign In
+            Sign In
           </button>
         </div>
       </div>
@@ -41,40 +44,49 @@ function ModuleRouteWrapper({ modules, site }) {
           <div>
             <strong style={{ display: 'block', marginBottom: '4px' }}>Module unavailable</strong>
             <span style={{ color: 'var(--text-1)' }}>
-              No active entry found for <code>{moduleId}</code> in the module registry.
+              The requested page is unavailable or requires authentication.
             </span>
           </div>
-          <Link to="/admin/hub" className="mos-btn mos-btn-secondary mos-btn-sm">
-            <ArrowLeft size={13} /> Portal Hub
-          </Link>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {!user && (
+              <button type="button" onClick={() => CoreAuth.requireLogin()} className="mos-btn mos-btn-primary mos-btn-sm">
+                Sign In
+              </button>
+            )}
+            <Link to={isSuperAdmin ? '/admin/hub' : '/'} className="mos-btn mos-btn-secondary mos-btn-sm">
+              <ArrowLeft size={13} /> {isSuperAdmin ? 'Portal Hub' : 'Home'}
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="mos-module-stage">
-      <div className="mos-module-meta">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: '14px', fontWeight: 600 }}>{moduleConfig.name}</strong>
-          <code style={{ fontSize: '12px', color: 'var(--text-1)' }}>{moduleConfig.module_id}</code>
-          <span className={`mos-tag ${TYPE_TAG_CLASS[moduleConfig.frontend_type] || ''}`}>
-            {moduleConfig.frontend_type}
-          </span>
-          <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-2)' }}>
-            {moduleConfig.remote_entry_url}
-          </span>
-        </div>
+    <div className="mos-module-stage" style={{ padding: isSuperAdmin ? undefined : '16px 20px' }}>
+      {isSuperAdmin && (
+        <div className="mos-module-meta">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '14px', fontWeight: 600 }}>{moduleConfig.name}</strong>
+            <code style={{ fontSize: '12px', color: 'var(--text-1)' }}>{moduleConfig.module_id}</code>
+            <span className={`mos-tag ${TYPE_TAG_CLASS[moduleConfig.frontend_type] || ''}`}>
+              {moduleConfig.frontend_type}
+            </span>
+            <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-2)' }}>
+              {moduleConfig.remote_entry_url}
+            </span>
+          </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <Link to="/admin/hub" className="mos-btn mos-btn-ghost mos-btn-sm">
-            <ArrowLeft size={13} /> Hub
-          </Link>
-          <Link to="/admin/registry?tab=modules" className="mos-btn mos-btn-secondary mos-btn-sm">
-            <Sliders size={13} /> Registry
-          </Link>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Link to="/admin/hub" className="mos-btn mos-btn-ghost mos-btn-sm">
+              <ArrowLeft size={13} /> Hub
+            </Link>
+            <Link to="/admin/registry?tab=modules" className="mos-btn mos-btn-secondary mos-btn-sm">
+              <Sliders size={13} /> Registry
+            </Link>
+          </div>
         </div>
-      </div>
+      )}
 
       <UniversalModuleLoader moduleConfig={moduleConfig} />
     </div>
@@ -101,7 +113,9 @@ export function AppRouter() {
           defaultHomeModule ? (
             <DelegatedModuleLayout moduleConfig={defaultHomeModule} />
           ) : (
-            <Navigate to="/admin/hub" replace />
+            <PublicLayout>
+              <PublicHome />
+            </PublicLayout>
           )
         }
       />
@@ -121,7 +135,14 @@ export function AppRouter() {
         <Route path="registry" element={<AdminDashboard onRefresh={fetchModules} />} />
       </Route>
 
-      <Route path="/m/:moduleId" element={<AdminLayout><ModuleRouteWrapper modules={modules} site={site} /></AdminLayout>} />
+      <Route
+        path="/m/:moduleId"
+        element={
+          <PublicLayout>
+            <ModuleRouteWrapper modules={modules} site={site} />
+          </PublicLayout>
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -61,9 +61,28 @@ export function BootstrapProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    Promise.all([CoreAuth.syncSession('/api/core'), refresh()]);
+    let active = true;
+    let ready = false;
+
+    const init = async () => {
+      await CoreAuth.syncSession('/api/core');
+      if (!active) return;
+      await refresh();
+      ready = true;
+    };
+
+    const onAuthChanged = () => {
+      if (ready) refresh();
+    };
+
+    init();
+    window.addEventListener('MODULAR_OS_AUTH_CHANGED', onAuthChanged);
     const unsubs = REFRESH_EVENTS.map((name) => CoreBridge.on(name, refresh));
-    return () => unsubs.forEach((fn) => fn());
+    return () => {
+      active = false;
+      window.removeEventListener('MODULAR_OS_AUTH_CHANGED', onAuthChanged);
+      unsubs.forEach((fn) => fn());
+    };
   }, [refresh]);
 
   return (

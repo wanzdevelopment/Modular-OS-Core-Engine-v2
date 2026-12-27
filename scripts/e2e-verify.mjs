@@ -56,6 +56,11 @@ async function run() {
   assert.equal(unauthAdmin.status, 401, 'Unauthenticated admin route must return 401');
   const unauthSse = await fetch(`${BASE_URL}/api/core/events/stream`);
   assert.equal(unauthSse.status, 401, 'Unauthenticated SSE route must return 401');
+  const guestHealth = await fetch(`${BASE_URL}/api/core/health`);
+  assert.equal(guestHealth.status, 200, 'Public health endpoint must return 200');
+  const guestHealthJson = await guestHealth.json();
+  assert.equal(guestHealthJson.status, 'ok', 'Public health status must be ok');
+  assert.equal('checks' in guestHealthJson, false, 'Public health must not expose checks/php_version');
 
   // 2. Login via CAMS & verify HttpOnly cookie auth + rotating refresh reuse detection
   const getCookieValue = (res, name) => {
@@ -159,6 +164,13 @@ async function run() {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
   });
   assert.equal(auditRes.status, 200, 'Audit logs endpoint must return 200');
+
+  const adminHealth = await fetch(`${BASE_URL}/api/core/health`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  assert.equal(adminHealth.status, 200, 'Admin health endpoint must return 200');
+  const adminHealthJson = await adminHealth.json();
+  assert.equal(adminHealthJson?.checks?.database, 'connected', 'Admin health must include database check');
 
   // 3c. Website Engine checks (bootstrap site config, users RBAC, site settings, per-user notifications)
   const bootstrapData = await (await fetch(`${BASE_URL}/api/core/bootstrap`)).json();

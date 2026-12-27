@@ -5,6 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\ExtensionRegistry;
 use App\Models\ModuleRegistry;
 use App\Models\SiteSetting;
+use App\Models\User;
+use App\Services\JwtTokenService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
@@ -14,6 +17,10 @@ use Illuminate\Support\Facades\Redis;
  */
 class ModuleRegistryController extends Controller
 {
+    public function __construct(protected JwtTokenService $jwt)
+    {
+    }
+
     private const PUBLIC_MODULE_FIELDS = [
         'id',
         'module_id',
@@ -25,33 +32,84 @@ class ModuleRegistryController extends Controller
         'requires_auth',
     ];
 
+    private function resolveOptionalUser(Request $request): ?User
+    {
+        $token = '';
+        $authHeader = $request->header('Authorization');
+        if ($authHeader && str_starts_with($authHeader, 'Bearer ')) {
+            $token = trim(substr($authHeader, 7));
+        } else {
+            $cookieName = (string) config('modular.cookies.access_name', 'mos_access_token');
+            $cookieVal = $request->cookie($cookieName);
+            if (is_string($cookieVal) && $cookieVal !== '') {
+                $token = $cookieVal;
+            }
+        }
+
+        return $token !== '' ? $this->jwt->resolveActiveUser($token) : null;
+    }
+
     /**
      * GET /api/bootstrap
-     * Single boot call for Host Shell: active modules, default home, and active extensions.
+     * Single boot call for Host Shell: hides private modules and internal nav from unauthenticated guests.
      */
-    public function bootstrap()
+    public function bootstrap(Request $request)
     {
-        $modules = ModuleRegistry::active()
+        $user = $this->resolveOptionalUser($request);
+        $allActive = ModuleRegistry::active()
             ->select(self::PUBLIC_MODULE_FIELDS)
             ->get();
 
-        $extensions = ExtensionRegistry::active()
-            ->select(['id', 'identifier', 'name', 'slot', 'entry_url', 'is_active'])
-            ->get();
+        $rawDefaultHome = $allActive->firstWhere('is_default_home', true);
+
+        if ($user === null) {
+            $modules = $allActive->filter(static fn($m) => !$m->requires_auth)->values();
+            $defaultHome = $rawDefaultHome
+                ? ($rawDefaultHome->requires_auth
+                    ? [
+                        'id' => $rawDefaultHome->id,
+                        'module_id' => $rawDefaultHome->module_id,
+                        'name' => $rawDefaultHome->name,
+                        'requires_auth' => true,
+                        'is_default_home' => true,
+                    ]
+                    : $rawDefaultHome)
+                : null;
+        } else {
+            $modules = $allActive;
+            $defaultHome = $rawDefaultHome;
+        }
+
+        $extQuery = ExtensionRegistry::active()
+            ->select(['id', 'identifier', 'name', 'slot', 'entry_url', 'is_active']);
+        if ($user === null) {
+            $extQuery->where('identifier', '!=', 'notification-center');
+        }
+        $extensions = $extQuery->get();
+
+        $site = SiteSetting::getConfig();
+        if ($user === null && isset($site['public_nav']) && is_array($site['public_nav'])) {
+            $visibleIds = $modules->pluck('module_id')->all();
+            $site['public_nav'] = array_values(array_filter(
+                $site['public_nav'],
+                static fn($item) => is_array($item) && in_array($item['module_id'] ?? '', $visibleIds, true)
+            ));
+        }
 
         return response()->json([
             'success' => true,
             'modules' => $modules,
-            'default_home' => $modules->firstWhere('is_default_home', true),
+            'default_home' => $defaultHome,
             'extensions' => $extensions,
-            'site' => SiteSetting::getConfig(),
+            'site' => $site,
         ]);
     }
 
     /**
      * GET /api/health
+     * Returns minimal status publicly; detailed diagnostics require admin/super_admin.
      */
-    public function health()
+    public function health(Request $request)
     {
         $status = [
             'kernel' => 'healthy',
@@ -78,10 +136,13 @@ class ModuleRegistryController extends Controller
         }
 
         $isOk = $status['database'] === 'connected' && $status['redis'] === 'connected';
+        $payload = ['status' => $isOk ? 'ok' : 'degraded'];
 
-        return response()->json([
-            'status' => $isOk ? 'ok' : 'degraded',
-            'checks' => $status,
-        ], $isOk ? 200 : 503);
+        $user = $this->resolveOptionalUser($request);
+        if ($user && in_array($user->global_role, ['super_admin', 'admin'], true)) {
+            $payload['checks'] = $status;
+        }
+
+        return response()->json($payload, $isOk ? 200 : 503);
     }
 }
