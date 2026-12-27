@@ -87,7 +87,7 @@ export async function checkModuleAssetAccess(
   }
 
   const user = rawToken ? verifyJwt(rawToken, jwtSecret, jwtIssuer) : null;
-  if (!user) {
+  if (!user || (user.typ === 'module_access' && user.aud !== `module:${moduleId}`)) {
     res.writeHead(401);
     res.end();
     return;
@@ -217,6 +217,15 @@ export async function proxyModuleRequest(
         success: false,
         error_code: 'INVALID_OR_REVOKED_TOKEN',
         message: 'Authentication token is invalid or expired.',
+      });
+      return;
+    }
+
+    if (user.typ === 'module_access' && user.aud !== `module:${moduleId}`) {
+      sendJson(res, 401, {
+        success: false,
+        error_code: 'INVALID_MODULE_TOKEN_AUDIENCE',
+        message: 'Module access token is not valid for this module.',
       });
       return;
     }

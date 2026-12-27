@@ -59,7 +59,8 @@ In [BootstrapContext.jsx](../core/frontend-shell/src/core/BootstrapContext.jsx):
 | `cams:revoked:<jti>` | String (`"1"`, remaining JWT TTL) | Logged-out JWT `jti` entries | Writer: `JwtTokenService::revoke` · Reader: Kernel & `realtime-gateway` |
 | `cams:revoked_before:<user_id>` | String (epoch ms, TTL ≥ access TTL) | Instant user-level revocation cutoff (password change, demote, ban, refresh token reuse) | Writer: `JwtTokenService::revokeAllForUser` · Reader: Kernel & `realtime-gateway` |
 | `gatekeeper:nonce:<module_id>:<nonce>` | Cache (`"1"`, TTL `180s`) | Anti-replay M2M HMAC nonce store | `GatekeeperMiddleware` (`Cache::add` after signature check) |
-| `modular_os_events` | Pub/Sub channel | Event JSON `{ id, event, source_module, scope, target_user_id, payload, timestamp }` | Writer: `EventBusService` · Reader: `realtime-gateway` |
+| `modular_os_events_stream` | Redis Stream (`MAXLEN ~ 1000`) | Durable event history supporting SSE `Last-Event-ID` replay | Writer: `EventBusService` · Reader: `realtime-gateway` (`XRANGE`) |
+| `modular_os_events` | Pub/Sub channel | Live fan-out JSON `{ id, stream_id, event, source_module, scope, target_user_id, payload, timestamp }` | Writer: `EventBusService` · Reader: `realtime-gateway` |
 | `modular_os_auth_revocations` | Pub/Sub channel | `{ jti, exp }` or `{ user_id, revoked_before }` to immediately disconnect open SSE streams | Writer: `JwtTokenService` · Reader: `realtime-gateway` |
 
 ## 5. Related Documentation

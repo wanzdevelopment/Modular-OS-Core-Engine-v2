@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createRedisClients } from './redis.mjs';
 import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from './auth.mjs';
 import { checkModuleAssetAccess, parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
+import { DEFAULT_STREAM_KEY, formatSseEvent, replayMissedEvents } from './stream.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
 const REDIS_HOST = process.env.REDIS_HOST || 'redis-broker';
@@ -51,7 +52,7 @@ function broadcast(rawMessage) {
     return;
   }
 
-  const frame = `event: MODULAR_OS_EVENT\ndata: ${rawMessage}\n\n`;
+  const frame = formatSseEvent(rawMessage, eventData?.stream_id || null);
   for (const client of clients) {
     if (canReceiveEvent(client.user, eventData)) {
       writeSafe(client, frame);
@@ -197,6 +198,17 @@ const server = http.createServer(async (req, res) => {
         timestamp: new Date().toISOString(),
       })}\n\n`
     );
+
+    const lastEventId = urlObj.searchParams.get('last_event_id') || req.headers['last-event-id'] || '';
+    if (lastEventId) {
+      await replayMissedEvents({
+        redisCmd,
+        streamKey: DEFAULT_STREAM_KEY,
+        lastEventId,
+        client,
+        writeSafe,
+      });
+    }
 
     const heartbeat = setInterval(() => {
       if (!writeSafe(client, ': ping\n\n')) {

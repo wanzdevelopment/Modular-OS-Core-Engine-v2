@@ -206,9 +206,55 @@ class JwtTokenService
     }
 
     /**
+     * Issue a short-lived scoped JWT usable ONLY for one module's BFF/assets (never Core/CAMS/Admin).
+     *
+     * @return array{token: string, expires_in: int, jti: string}
+     */
+    public function issueModuleToken(User $user, string $moduleId, int $ttlSeconds = 300): array
+    {
+        $ttl = max(30, min(900, $ttlSeconds));
+        $issuer = (string) config('modular.jwt.issuer', 'modular-os-kernel');
+        $algo = (string) config('modular.jwt.algo', 'HS256');
+        $nowMs = (int) floor(microtime(true) * 1000);
+        $now = intdiv($nowMs, 1000);
+
+        $revokedBefore = $this->getUserRevokedBefore($user->id);
+        if ($revokedBefore !== null) {
+            $cutoffMs = $revokedBefore < 1_000_000_000_000 ? ($revokedBefore * 1000) : $revokedBefore;
+            if ($nowMs <= $cutoffMs) {
+                $nowMs = $cutoffMs + 1;
+            }
+        }
+
+        $jti = (string) Str::uuid();
+        $payload = [
+            'iss' => $issuer,
+            'aud' => "module:{$moduleId}",
+            'typ' => 'module_access',
+            'module_id' => $moduleId,
+            'sub' => (string) $user->id,
+            'user_id' => $user->id,
+            'jti' => $jti,
+            'email' => $user->email,
+            'display_name' => $user->display_name,
+            'role' => $user->global_role,
+            'global_role' => $user->global_role,
+            'iat' => $now,
+            'iat_ms' => $nowMs,
+            'exp' => $now + $ttl,
+        ];
+
+        return [
+            'token' => JWT::encode($payload, $this->getSecret(), $algo),
+            'expires_in' => $ttl,
+            'jti' => $jti,
+        ];
+    }
+
+    /**
      * Decode and validate signature, issuer, expiry, and jti/user-level revocation status.
      */
-    public function decode(string $token): object
+    public function decode(string $token, bool $allowModuleToken = false): object
     {
         $algo = (string) config('modular.jwt.algo', 'HS256');
         $expectedIssuer = (string) config('modular.jwt.issuer', 'modular-os-kernel');
@@ -217,6 +263,10 @@ class JwtTokenService
 
         if (isset($decoded->iss) && $decoded->iss !== $expectedIssuer) {
             throw new UnexpectedValueException('Invalid token issuer.');
+        }
+
+        if (!$allowModuleToken && ($decoded->typ ?? '') === 'module_access') {
+            throw new UnexpectedValueException('Scoped module tokens cannot access core endpoints.');
         }
 
         if (!empty($decoded->jti) && Cache::has(self::REVOKED_PREFIX . $decoded->jti)) {

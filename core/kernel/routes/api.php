@@ -19,8 +19,10 @@ use Illuminate\Support\Facades\Route;
 Route::get('/health', [ModuleRegistryController::class, 'health']);
 Route::get('/bootstrap', [ModuleRegistryController::class, 'bootstrap']);
 
-// 1b. SINGLE-USE SSE TICKET (CAMS JWT required; prevents JWT exposure in stream URLs)
+// 1b. SINGLE-USE SSE TICKET & SCOPED MODULE TOKEN (CAMS JWT required)
 Route::post('/events/ticket', [EventBusController::class, 'issueSseTicket'])->middleware(['cams.auth']);
+Route::post('/modules/{moduleId}/token', [ModuleRegistryController::class, 'issueModuleToken'])
+    ->middleware(['cams.auth', 'throttle:30,1,module-token']);
 
 // 2. ZERO-TRUST M2M EVENT BUS GATEWAY (HMAC + Timestamp + Nonce)
 Route::middleware([GatekeeperMiddleware::class])->group(function () {

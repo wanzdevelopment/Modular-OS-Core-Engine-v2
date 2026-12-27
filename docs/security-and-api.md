@@ -60,6 +60,7 @@ External callers reach Kernel routes under `/api/core` (e.g., `/api/core/bootstr
 | `GET` | `/health` | Public / Admin | Guests receive `{ status }` only; `admin`/`super_admin` also receive `checks` (`php_version`, `database`, `redis`, `timestamp`) |
 | `GET` | `/bootstrap` | Public / User | Returns `modules`, `default_home`, `extensions`, `site` (filtered for guests) |
 | `POST` | `/events/ticket` | `cams.auth` | Issues a single-use SSE connection ticket |
+| `POST` | `/modules/{moduleId}/token` | `cams.auth` (`30/min`) | Issues a 5-min audience-scoped JWT (`typ: module_access`) usable only for that module |
 
 ### Event Bus & Module BFF Proxy
 

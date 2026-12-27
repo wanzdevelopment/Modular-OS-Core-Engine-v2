@@ -24,6 +24,7 @@ class ModuleRegistry extends Model
         'remote_entry_url',
         'backend_url',
         'health_url',
+        'webhook_url',
         'secret_key_encrypted',
         'secret_key_preview',
         'is_active',
@@ -31,6 +32,7 @@ class ModuleRegistry extends Model
         'requires_auth',
         'allowed_events',
         'allowed_scopes',
+        'subscribed_events',
     ];
 
     protected $hidden = [
@@ -44,6 +46,7 @@ class ModuleRegistry extends Model
         'secret_key_encrypted' => 'encrypted',
         'allowed_events' => 'array',
         'allowed_scopes' => 'array',
+        'subscribed_events' => 'array',
     ];
 
     protected $appends = [
@@ -97,6 +100,95 @@ class ModuleRegistry extends Model
         foreach (static::all() as $module) {
             static::syncBackendRoute($module);
         }
+    }
+
+    /**
+     * SSRF-safe validation for internal/allowlisted module backend_url, health_url, and webhook_url.
+     */
+    public static function isBackendUrlSafe(string $url): ?string
+    {
+        if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+            return 'contains control characters';
+        }
+
+        $parts = parse_url($url);
+        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+            return 'must be a valid http(s) URL';
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return 'must not embed credentials';
+        }
+
+        $scheme = strtolower($parts['scheme']);
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            return "scheme [{$scheme}] is not permitted";
+        }
+
+        $host = strtolower(trim($parts['host'], '[]'));
+        $blockedHosts = config('modular.security.blocked_backend_hosts', []);
+        if (in_array($host, $blockedHosts, true)) {
+            return "host [{$host}] is blocked";
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (
+                str_starts_with($host, '127.')
+                || str_starts_with($host, '169.254.')
+                || $host === '0.0.0.0'
+                || $host === '::1'
+                || str_starts_with($host, 'fe80:')
+            ) {
+                return "IP [{$host}] is blocked";
+            }
+        }
+
+        $allowedPatterns = config('modular.security.allowed_backend_hosts', ['*-api']);
+        $matched = false;
+        foreach ($allowedPatterns as $pattern) {
+            if ($pattern !== '' && fnmatch($pattern, $host, FNM_CASEFOLD)) {
+                $matched = true;
+                break;
+            }
+        }
+
+        if (!$matched) {
+            return "host [{$host}] does not match ALLOWED_BACKEND_HOSTS";
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) === false) {
+            $resolved = @gethostbynamel($host);
+            if (is_array($resolved)) {
+                foreach ($resolved as $ip) {
+                    if (
+                        str_starts_with($ip, '127.')
+                        || str_starts_with($ip, '169.254.')
+                        || $ip === '0.0.0.0'
+                    ) {
+                        return "host [{$host}] resolves to blocked IP [{$ip}]";
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    public function subscribesToEvent(string $eventName): bool
+    {
+        if (empty($this->subscribed_events) || !is_array($this->subscribed_events)) {
+            return false;
+        }
+        foreach ($this->subscribed_events as $pattern) {
+            $pattern = (string) $pattern;
+            if ($pattern === '*' || $pattern === $eventName) {
+                return true;
+            }
+            if (str_ends_with($pattern, '*') && str_starts_with($eventName, substr($pattern, 0, -1))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function scopeActive($query)

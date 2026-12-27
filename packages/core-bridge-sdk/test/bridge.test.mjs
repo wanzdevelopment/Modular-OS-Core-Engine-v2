@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { signGatewayRequest, publishEvent } from '../dist/server.js';
+import { signGatewayRequest, publishEvent, verifyKernelWebhook } from '../dist/server.js';
 import { CoreAuth } from '../dist/client.js';
 
 test('signGatewayRequest builds canonical v2 HMAC-SHA256 signature and unique nonces', () => {
@@ -119,4 +119,39 @@ test('CoreAuth keeps user in memory, purges legacy localStorage tokens, and dedu
     globalThis.localStorage = prevStorage;
     globalThis.fetch = prevFetch;
   }
+});
+
+test('verifyKernelWebhook validates signature and rejects tampering or stale timestamps', () => {
+  const secret = 'mos_webhook_secret_123456';
+  const body = JSON.stringify({ event: 'ORDER_CREATED', payload: { id: 1 } });
+  const nowTs = Date.now().toString();
+  const signed = signGatewayRequest({
+    method: 'POST',
+    path: '/hooks/events',
+    body,
+    secret,
+    timestamp: nowTs,
+  });
+
+  assert.equal(
+    verifyKernelWebhook({ path: '/hooks/events', body, secret, ...signed }),
+    true
+  );
+  assert.equal(
+    verifyKernelWebhook({ path: '/hooks/events', body: body + ' ', secret, ...signed }),
+    false
+  );
+
+  const staleTs = (Date.now() - 120_000).toString();
+  const stale = signGatewayRequest({
+    method: 'POST',
+    path: '/hooks/events',
+    body,
+    secret,
+    timestamp: staleTs,
+  });
+  assert.equal(
+    verifyKernelWebhook({ path: '/hooks/events', body, secret, ...stale, maxSkewSeconds: 60 }),
+    false
+  );
 });

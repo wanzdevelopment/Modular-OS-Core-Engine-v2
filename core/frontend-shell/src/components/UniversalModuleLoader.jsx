@@ -82,17 +82,61 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
   }, [module_id, frontend_type, remote_entry_url, requires_auth, isAuthenticated, isUrlSafe]);
 
   useEffect(() => {
+    if (frontend_type !== 'web-component' || isLoading || !containerRef.current) return;
+    const host = containerRef.current;
+    const shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
+    shadow.replaceChildren();
+    const el = document.createElement(`modular-${module_id}`);
+    el.setAttribute('data-module-id', module_id);
+    shadow.appendChild(el);
+    return () => shadow.replaceChildren();
+  }, [frontend_type, module_id, isLoading]);
+
+  useEffect(() => {
     if (frontend_type !== 'iframe') return;
+    const sendModuleToken = async () => {
+      if (!requires_auth || !CoreAuth.getUser()) return;
+      const iframeWindow = iframeRef.current?.contentWindow;
+      if (!iframeWindow) return;
+      try {
+        const res = await fetch(`/api/core/modules/${encodeURIComponent(module_id)}/token`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            Accept: 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data?.token) return;
+        iframeWindow.postMessage(
+          {
+            type: 'MODULAR_OS_MODULE_TOKEN',
+            moduleId: module_id,
+            token: data.token,
+            expiresIn: data.expires_in,
+            user: CoreAuth.getUser(),
+          },
+          '*'
+        );
+      } catch {
+        // Ignore transient token exchange failures
+      }
+    };
+
     const handleIframeBridge = (event) => {
       const iframeWindow = iframeRef.current?.contentWindow;
       if (!iframeWindow || event.source !== iframeWindow) return;
       if (event.data?.type === 'MODULAR_OS_REQUIRE_LOGIN') {
         CoreAuth.requireLogin();
+      } else if (event.data?.type === 'MODULAR_OS_REQUEST_TOKEN') {
+        void sendModuleToken();
       }
     };
     window.addEventListener('message', handleIframeBridge);
     return () => window.removeEventListener('message', handleIframeBridge);
-  }, [frontend_type]);
+  }, [frontend_type, module_id, requires_auth]);
 
   if (requires_auth && !isAuthenticated) {
     return (
@@ -168,19 +212,42 @@ function UniversalModuleLoaderContent({ moduleConfig, fullscreen = false }) {
             display: 'block',
             background: 'var(--bg-0)',
           }}
-          onLoad={() => setIsLoading(false)}
+          onLoad={() => {
+            setIsLoading(false);
+            if (requires_auth && isAuthenticated && iframeRef.current?.contentWindow) {
+              fetch(`/api/core/modules/${encodeURIComponent(module_id)}/token`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((data) => {
+                  if (data?.token && iframeRef.current?.contentWindow) {
+                    iframeRef.current.contentWindow.postMessage(
+                      {
+                        type: 'MODULAR_OS_MODULE_TOKEN',
+                        moduleId: module_id,
+                        token: data.token,
+                        expiresIn: data.expires_in,
+                        user: CoreAuth.getUser(),
+                      },
+                      '*'
+                    );
+                  }
+                })
+                .catch(() => {});
+            }
+          }}
         />
       )}
 
       {frontend_type === 'web-component' && (
-        <div ref={containerRef} style={{ width: '100%', minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)' }}>
-          {React.createElement(`modular-${module_id}`, { 'data-module-id': module_id })}
-        </div>
+        <div ref={containerRef} data-shadow-host={module_id} style={{ width: '100%', minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)' }} />
       )}
 
       {frontend_type === 'federation' && federationComponent && (
         <div style={{ width: '100%', minHeight: fullscreen ? '100vh' : 'calc(100vh - 180px)' }}>
-          {React.createElement(federationComponent, { bridge: CoreBridge, auth: CoreAuth })}
+          {React.createElement(federationComponent, { bridge: CoreBridge, auth: CoreAuth, React })}
         </div>
       )}
     </div>

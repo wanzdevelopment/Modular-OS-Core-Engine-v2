@@ -17,6 +17,7 @@ export class CoreBridge {
     private static eventSource: EventSource | null = null;
     private static activeGatewayUrl = '/api/core';
     private static activeUserId: string | number | null = null;
+    private static lastEventId: string | null = null;
     private static authChangeHandler: (() => void) | null = null;
     private static reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private static retryDelayMs = BASE_RETRY_DELAY_MS;
@@ -54,6 +55,7 @@ export class CoreBridge {
 
         const userId = CoreAuth.getUser()?.id ?? null;
         if (userId === null) {
+            this.lastEventId = null;
             this.disconnectEventStream();
             return;
         }
@@ -136,7 +138,10 @@ export class CoreBridge {
 
         if (seq !== this.connectSeq || !CoreAuth.getUser()) return;
 
-        const streamEndpoint = `${this.activeGatewayUrl}/events/stream?ticket=${encodeURIComponent(ticket)}`;
+        const replayQuery = this.lastEventId
+            ? `&last_event_id=${encodeURIComponent(this.lastEventId)}`
+            : '';
+        const streamEndpoint = `${this.activeGatewayUrl}/events/stream?ticket=${encodeURIComponent(ticket)}${replayQuery}`;
 
         try {
             const source = new EventSource(streamEndpoint);
@@ -147,6 +152,7 @@ export class CoreBridge {
             });
 
             source.addEventListener('session_revoked', () => {
+                this.lastEventId = null;
                 this.disconnectEventStream();
                 CoreAuth.clearSession();
             });
@@ -158,6 +164,11 @@ export class CoreBridge {
                     const eventName: string | undefined = data.event || data.eventName;
                     const scope: string = data.scope || 'public';
                     const payload = data.payload ?? {};
+
+                    const nextStreamId = e.lastEventId || data.stream_id;
+                    if (typeof nextStreamId === 'string' && /^\d+-\d+$/.test(nextStreamId)) {
+                        this.lastEventId = nextStreamId;
+                    }
 
                     if (!eventName || !this.rememberEvent(id)) return;
 

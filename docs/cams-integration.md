@@ -141,13 +141,19 @@ async function createOrder(payload) {
 }
 ```
 
-### Case 2: Sandboxed `iframe`
+### Case 2: Sandboxed `iframe` (Scoped Module Token Exchange)
 `UniversalModuleLoader` mounts iframes with `sandbox="allow-scripts allow-forms allow-popups"` (without `allow-same-origin`):
-- The iframe runs inside an **opaque `null` origin**, so browsers **omit `SameSite=Lax`/`Strict` cookies** on fetches initiated inside the iframe.
-- Use `iframe` for **public** or isolated widgets; use **`federation`** or **`web-component`** whenever a module needs cookie-authenticated calls to its BFF.
-- To open the Host Shell login dialog from inside an iframe:
+- Because an opaque `null` origin omits `SameSite` cookies, private iframes receive a short-lived (5 min) audience-scoped token (`typ: 'module_access'`, `aud: 'module:<id>'`) issued via `POST /api/core/modules/<id>/token`.
+- Scoped module tokens **cannot** access `/api/core/admin/*`, `/api/core/extensions/cams/*`, or any other module's BFF/assets.
+- The Host Shell pushes the token on iframe load and whenever the iframe posts `{ type: 'MODULAR_OS_REQUEST_TOKEN' }`:
 
 ```js
+window.addEventListener('message', (event) => {
+  if (event.source !== window.parent) return;
+  if (event.data?.type === 'MODULAR_OS_MODULE_TOKEN') {
+    const { token, user } = event.data; // use Authorization: Bearer <token> for /api/modules/<id>/*
+  }
+});
 window.parent.postMessage({ type: 'MODULAR_OS_REQUIRE_LOGIN' }, '*');
 ```
 

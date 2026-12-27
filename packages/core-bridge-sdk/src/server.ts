@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 export interface SignRequestParams {
     method: string;
@@ -44,6 +44,48 @@ export function signGatewayRequest(params: SignRequestParams): SignedHeaders {
 
     const signature = createHmac('sha256', params.secret).update(canonical).digest('hex');
     return { timestamp, nonce, signature };
+}
+
+export interface VerifyWebhookParams {
+    method?: string;
+    path: string;
+    timestamp: string;
+    nonce: string;
+    signature: string;
+    body: string;
+    secret: string;
+    maxSkewSeconds?: number;
+}
+
+/**
+ * Verify an inbound signed webhook dispatched by Core Kernel EventBusService.
+ */
+export function verifyKernelWebhook(params: VerifyWebhookParams): boolean {
+    if (!params.secret || !params.timestamp || !params.nonce || !params.signature) {
+        return false;
+    }
+    if (!/^\d+$/.test(params.timestamp)) {
+        return false;
+    }
+    const rawTs = Number(params.timestamp);
+    const tsSec = rawTs > 1_000_000_000_000 ? Math.floor(rawTs / 1000) : rawTs;
+    const maxSkew = params.maxSkewSeconds ?? 60;
+    if (Math.abs(Math.floor(Date.now() / 1000) - tsSec) > maxSkew) {
+        return false;
+    }
+
+    const expected = signGatewayRequest({
+        method: params.method ?? 'POST',
+        path: params.path,
+        body: params.body,
+        secret: params.secret,
+        timestamp: params.timestamp,
+        nonce: params.nonce,
+    }).signature;
+
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(params.signature, 'utf8');
+    return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**

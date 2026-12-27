@@ -5,6 +5,7 @@ import { createHmac } from 'node:crypto';
 import { createCommandAdapter } from '../src/redis.mjs';
 import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from '../src/auth.mjs';
 import { checkModuleAssetAccess, parseModuleAssetId, parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
+import { formatSseEvent, replayMissedEvents } from '../src/stream.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
 
@@ -355,7 +356,50 @@ test('parseModuleAssetId and checkModuleAssetAccess enforce fail-closed static g
     const validTok = makeToken({ sub: '9', iss: 'modular-os-kernel', iat: 2001, exp: future });
     assert.equal((await check('/modules/priv-mod/index.html', { Authorization: `Bearer ${validTok}` })).status, 200);
     assert.equal((await check('/modules/priv-mod/index.html', { Cookie: `mos_access_token=${encodeURIComponent(validTok)}` })).status, 200);
+
+    // Scoped module_access tokens only pass for their matching audience
+    const matchedScoped = makeToken({ sub: '9', iss: 'modular-os-kernel', typ: 'module_access', aud: 'module:priv-mod', iat: 2001, exp: future });
+    const wrongScoped = makeToken({ sub: '9', iss: 'modular-os-kernel', typ: 'module_access', aud: 'module:other-mod', iat: 2001, exp: future });
+    assert.equal((await check('/modules/priv-mod/index.html', { Authorization: `Bearer ${matchedScoped}` })).status, 200);
+    assert.equal((await check('/modules/priv-mod/index.html', { Authorization: `Bearer ${wrongScoped}` })).status, 401);
   } finally {
     authServer.close();
   }
+});
+
+test('replayMissedEvents filters stream entries by scope and formats SSE id frames', async () => {
+  const pubEv = JSON.stringify({ id: 'e1', event: 'PUBLIC_PING', scope: 'public', payload: {} });
+  const adminEv = JSON.stringify({ id: 'e2', event: 'ADMIN_AUDIT', scope: 'admin', payload: {} });
+  const otherUserEv = JSON.stringify({ id: 'e3', event: 'USER_NOTE', scope: 'user', target_user_id: 99, payload: {} });
+  const myUserEv = JSON.stringify({ id: 'e4', event: 'USER_NOTE', scope: 'user', target_user_id: 7, payload: {} });
+
+  const mockRedis = {
+    async send(args) {
+      assert.equal(args[0], 'XRANGE');
+      assert.equal(args[2], '(100-0');
+      return [
+        ['100-1', ['data', pubEv]],
+        ['100-2', ['data', adminEv]],
+        ['100-3', ['data', otherUserEv]],
+        ['100-4', ['data', myUserEv]],
+      ];
+    },
+  };
+
+  const written = [];
+  const count = await replayMissedEvents({
+    redisCmd: mockRedis,
+    lastEventId: '100-0',
+    client: { user: { sub: '7', global_role: 'user' } },
+    writeSafe: (_c, chunk) => { written.push(chunk); return true; },
+  });
+
+  assert.equal(count, 2);
+  assert.equal(written[0], formatSseEvent(pubEv, '100-1'));
+  assert.ok(written[0].startsWith('id: 100-1\nevent: MODULAR_OS_EVENT\n'));
+  assert.equal(written[1], formatSseEvent(myUserEv, '100-4'));
+  assert.equal(
+    await replayMissedEvents({ redisCmd: mockRedis, lastEventId: 'invalid-id', client: { user: {} }, writeSafe: () => true }),
+    0
+  );
 });

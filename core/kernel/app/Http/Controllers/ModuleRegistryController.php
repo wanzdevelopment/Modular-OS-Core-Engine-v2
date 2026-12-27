@@ -145,4 +145,31 @@ class ModuleRegistryController extends Controller
 
         return response()->json($payload, $isOk ? 200 : 503);
     }
+
+    /**
+     * POST /api/modules/{moduleId}/token
+     * Issues a short-lived audience-scoped JWT for a sandboxed private module iframe.
+     */
+    public function issueModuleToken(Request $request, string $moduleId)
+    {
+        if (!preg_match('/^[a-z0-9][a-z0-9\-_]*$/', $moduleId)) {
+            return response()->json(['success' => false, 'message' => 'Invalid module ID.'], 422);
+        }
+
+        $module = ModuleRegistry::active()->where('module_id', $moduleId)->first();
+        if (!$module) {
+            return response()->json(['success' => false, 'message' => 'Active module not found.'], 404);
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+        $issued = $this->jwt->issueModuleToken($user, $moduleId, 300);
+
+        return response()->json([
+            'success' => true,
+            'module_id' => $moduleId,
+            'token' => $issued['token'],
+            'expires_in' => $issued['expires_in'],
+        ]);
+    }
 }

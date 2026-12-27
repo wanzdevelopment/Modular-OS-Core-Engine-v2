@@ -96,72 +96,7 @@ class CoreAdminController extends Controller
      */
     private function isBackendUrlSafe(string $url): ?string
     {
-        if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
-            return 'contains control characters';
-        }
-
-        $parts = parse_url($url);
-        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
-            return 'must be a valid http(s) URL';
-        }
-
-        if (isset($parts['user']) || isset($parts['pass'])) {
-            return 'must not embed credentials';
-        }
-
-        $scheme = strtolower($parts['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            return "scheme [{$scheme}] is not permitted";
-        }
-
-        $host = strtolower(trim($parts['host'], '[]'));
-        $blockedHosts = config('modular.security.blocked_backend_hosts', []);
-        if (in_array($host, $blockedHosts, true)) {
-            return "host [{$host}] is blocked";
-        }
-
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            if (
-                str_starts_with($host, '127.')
-                || str_starts_with($host, '169.254.')
-                || $host === '0.0.0.0'
-                || $host === '::1'
-                || str_starts_with($host, 'fe80:')
-            ) {
-                return "IP [{$host}] is blocked";
-            }
-        }
-
-        $allowedPatterns = config('modular.security.allowed_backend_hosts', ['*-api']);
-        $matched = false;
-        foreach ($allowedPatterns as $pattern) {
-            if ($pattern !== '' && fnmatch($pattern, $host, FNM_CASEFOLD)) {
-                $matched = true;
-                break;
-            }
-        }
-
-        if (!$matched) {
-            return "host [{$host}] does not match ALLOWED_BACKEND_HOSTS";
-        }
-
-        // Guard against DNS records resolving to loopback, link-local metadata, or unspecified IPs.
-        if (filter_var($host, FILTER_VALIDATE_IP) === false) {
-            $resolved = @gethostbynamel($host);
-            if (is_array($resolved)) {
-                foreach ($resolved as $ip) {
-                    if (
-                        str_starts_with($ip, '127.')
-                        || str_starts_with($ip, '169.254.')
-                        || $ip === '0.0.0.0'
-                    ) {
-                        return "host [{$host}] resolves to blocked IP [{$ip}]";
-                    }
-                }
-            }
-        }
-
-        return null;
+        return ModuleRegistry::isBackendUrlSafe($url);
     }
 
     private function validateSafeBackendUrl(string $attribute, mixed $value, Closure $fail): void
@@ -221,6 +156,7 @@ class CoreAdminController extends Controller
             'remote_entry_url' => ['required_without:url', 'nullable', 'string', 'max:500', $urlRule],
             'backend_url' => ['nullable', 'string', 'max:500', $backendRule],
             'health_url' => ['nullable', 'string', 'max:500', $backendRule],
+            'webhook_url' => ['nullable', 'string', 'max:500', $backendRule],
             'secret_key' => ['nullable', 'string', 'min:16', 'max:255'],
             'requires_auth' => ['boolean'],
             'is_active' => ['boolean'],
@@ -229,6 +165,8 @@ class CoreAdminController extends Controller
             'allowed_events.*' => ['string', 'max:100'],
             'allowed_scopes' => ['nullable', 'array'],
             'allowed_scopes.*' => ['in:public,user,admin'],
+            'subscribed_events' => ['nullable', 'array'],
+            'subscribed_events.*' => ['string', 'max:100'],
         ]);
 
         $url = trim((string) ($validated['remote_entry_url'] ?? $validated['url'] ?? ''));
@@ -248,6 +186,7 @@ class CoreAdminController extends Controller
                 'remote_entry_url' => $url,
                 'backend_url' => $this->normalizeOptionalUrl($validated['backend_url'] ?? null),
                 'health_url' => $this->normalizeOptionalUrl($validated['health_url'] ?? null),
+                'webhook_url' => $this->normalizeOptionalUrl($validated['webhook_url'] ?? null),
                 'secret_key_encrypted' => $plainSecret,
                 'secret_key_preview' => $this->makeSecretPreview($plainSecret),
                 'requires_auth' => $validated['requires_auth'] ?? false,
@@ -255,6 +194,7 @@ class CoreAdminController extends Controller
                 'is_default_home' => $validated['is_default_home'] ?? false,
                 'allowed_events' => array_key_exists('allowed_events', $validated) ? $validated['allowed_events'] : null,
                 'allowed_scopes' => array_key_exists('allowed_scopes', $validated) ? $validated['allowed_scopes'] : null,
+                'subscribed_events' => array_key_exists('subscribed_events', $validated) ? $validated['subscribed_events'] : null,
             ]);
         });
 
@@ -297,15 +237,20 @@ class CoreAdminController extends Controller
             'remote_entry_url' => ['required', 'string', 'max:500', $urlRule],
             'backend_url' => ['nullable', 'string', 'max:500', $backendRule],
             'health_url' => ['nullable', 'string', 'max:500', $backendRule],
+            'webhook_url' => ['nullable', 'string', 'max:500', $backendRule],
             'requires_auth' => ['nullable', 'boolean'],
             'is_active' => ['nullable', 'boolean'],
             'events' => ['nullable', 'array'],
             'events.emits' => ['nullable', 'array'],
             'events.emits.*' => ['string', 'max:100'],
+            'events.subscribes' => ['nullable', 'array'],
+            'events.subscribes.*' => ['string', 'max:100'],
             'allowed_events' => ['nullable', 'array'],
             'allowed_events.*' => ['string', 'max:100'],
             'allowed_scopes' => ['nullable', 'array'],
             'allowed_scopes.*' => ['in:public,user,admin'],
+            'subscribed_events' => ['nullable', 'array'],
+            'subscribed_events.*' => ['string', 'max:100'],
         ]);
 
         $allowedEvents = null;
@@ -315,15 +260,24 @@ class CoreAdminController extends Controller
             $allowedEvents = $validated['allowed_events'];
         }
 
+        $subscribedEvents = null;
+        if (isset($validated['events']) && array_key_exists('subscribes', $validated['events'])) {
+            $subscribedEvents = $validated['events']['subscribes'];
+        } elseif (array_key_exists('subscribed_events', $validated)) {
+            $subscribedEvents = $validated['subscribed_events'];
+        }
+
         $attributes = [
             'name' => $validated['name'],
             'frontend_type' => $validated['frontend_type'] ?? 'iframe',
             'remote_entry_url' => trim((string) $validated['remote_entry_url']),
             'backend_url' => $this->normalizeOptionalUrl($validated['backend_url'] ?? null),
             'health_url' => $this->normalizeOptionalUrl($validated['health_url'] ?? null),
+            'webhook_url' => $this->normalizeOptionalUrl($validated['webhook_url'] ?? null),
             'requires_auth' => $validated['requires_auth'] ?? false,
             'is_active' => $validated['is_active'] ?? true,
             'allowed_events' => $allowedEvents,
+            'subscribed_events' => $subscribedEvents,
         ];
         if (array_key_exists('allowed_scopes', $validated)) {
             $attributes['allowed_scopes'] = $validated['allowed_scopes'];
@@ -445,6 +399,7 @@ class CoreAdminController extends Controller
             'remote_entry_url' => ['sometimes', 'nullable', 'string', 'max:500', $urlRule],
             'backend_url' => ['sometimes', 'nullable', 'string', 'max:500', $backendRule],
             'health_url' => ['sometimes', 'nullable', 'string', 'max:500', $backendRule],
+            'webhook_url' => ['sometimes', 'nullable', 'string', 'max:500', $backendRule],
             'secret_key' => ['sometimes', 'nullable', 'string', 'min:16', 'max:255'],
             'requires_auth' => ['sometimes', 'boolean'],
             'is_active' => ['sometimes', 'boolean'],
@@ -452,10 +407,12 @@ class CoreAdminController extends Controller
             'allowed_events.*' => ['string', 'max:100'],
             'allowed_scopes' => ['sometimes', 'nullable', 'array'],
             'allowed_scopes.*' => ['in:public,user,admin'],
+            'subscribed_events' => ['sometimes', 'nullable', 'array'],
+            'subscribed_events.*' => ['string', 'max:100'],
         ]);
 
         $updates = [];
-        foreach (['name', 'frontend_type', 'requires_auth', 'is_active', 'allowed_events', 'allowed_scopes'] as $field) {
+        foreach (['name', 'frontend_type', 'requires_auth', 'is_active', 'allowed_events', 'allowed_scopes', 'subscribed_events'] as $field) {
             if (array_key_exists($field, $validated)) {
                 $updates[$field] = $validated[$field];
             }
@@ -466,6 +423,9 @@ class CoreAdminController extends Controller
         }
         if (array_key_exists('health_url', $validated)) {
             $updates['health_url'] = $this->normalizeOptionalUrl($validated['health_url']);
+        }
+        if (array_key_exists('webhook_url', $validated)) {
+            $updates['webhook_url'] = $this->normalizeOptionalUrl($validated['webhook_url']);
         }
 
         if (!empty($validated['remote_entry_url'])) {

@@ -2,17 +2,21 @@
 
 namespace App\Services;
 
+use App\Models\ModuleRegistry;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 
 /**
- * EventBusService: Redis Pub/Sub backbone for Anti-Mesh cross-module messaging.
+ * EventBusService: Redis Streams + Pub/Sub backbone with signed outbound module webhooks.
  */
 class EventBusService
 {
     public const MAIN_CHANNEL = 'modular_os_events';
     public const EVENT_LOG_KEY = 'modular_os_event_history';
+    public const STREAM_KEY = 'modular_os_events_stream';
+    private const STREAM_MAX_LEN = 1000;
 
     public function publish(
         string $eventName,
@@ -32,9 +36,30 @@ class EventBusService
             'epoch_ms' => round(microtime(true) * 1000),
         ];
 
-        $jsonEncoded = json_encode($eventData);
+        $rawForStream = json_encode($eventData);
 
         try {
+            $streamId = null;
+            try {
+                $res = Redis::connection()->command('xAdd', [
+                    self::STREAM_KEY,
+                    '*',
+                    ['data' => $rawForStream],
+                    self::STREAM_MAX_LEN,
+                    true,
+                ]);
+                if (is_string($res) && $res !== '') {
+                    $streamId = $res;
+                }
+            } catch (\Throwable $streamErr) {
+                Log::warning('Redis XADD failed: ' . $streamErr->getMessage());
+            }
+
+            if ($streamId !== null) {
+                $eventData['stream_id'] = $streamId;
+            }
+
+            $jsonEncoded = json_encode($eventData);
             Redis::publish(self::MAIN_CHANNEL, $jsonEncoded);
             Redis::publish("modular_os_events:{$eventName}", $jsonEncoded);
             Redis::lpush(self::EVENT_LOG_KEY, $jsonEncoded);
@@ -46,7 +71,67 @@ class EventBusService
             throw $e;
         }
 
+        $this->dispatchWebhooks($eventData, $sourceModuleId);
+
         return $eventData;
+    }
+
+    protected function dispatchWebhooks(array $eventData, string $sourceModuleId): void
+    {
+        try {
+            $subscribers = ModuleRegistry::active()
+                ->whereNotNull('webhook_url')
+                ->where('module_id', '!=', $sourceModuleId)
+                ->get();
+        } catch (\Throwable) {
+            return;
+        }
+
+        $eventName = (string) ($eventData['event'] ?? '');
+        $body = json_encode($eventData);
+
+        foreach ($subscribers as $module) {
+            if (!$module->subscribesToEvent($eventName)) {
+                continue;
+            }
+
+            $url = (string) $module->webhook_url;
+            if (ModuleRegistry::isBackendUrlSafe($url) !== null) {
+                Log::warning("Skipping unsafe webhook URL for [{$module->module_id}].");
+                continue;
+            }
+
+            $secret = $module->getDecryptedSecret();
+            if (!$secret) {
+                Log::warning("Skipping webhook for [{$module->module_id}]: secret not configured.");
+                continue;
+            }
+
+            $path = '/' . ltrim((string) (parse_url($url, PHP_URL_PATH) ?: '/'), '/');
+            $timestamp = (string) ((int) floor(microtime(true) * 1000));
+            $nonce = (string) Str::uuid();
+            $canonical = "POST\n{$path}\n{$timestamp}\n{$nonce}\n{$body}";
+            $signature = hash_hmac('sha256', $canonical, $secret);
+
+            try {
+                Http::withoutRedirecting()
+                    ->timeout(2)
+                    ->connectTimeout(1)
+                    ->withHeaders([
+                        'Content-Type' => 'application/json',
+                        'X-Module-ID' => 'core-kernel',
+                        'X-Timestamp' => $timestamp,
+                        'X-Nonce' => $nonce,
+                        'X-HMAC-Signature' => $signature,
+                        'X-Event-ID' => (string) ($eventData['id'] ?? ''),
+                        'X-Event-Name' => $eventName,
+                    ])
+                    ->withBody($body, 'application/json')
+                    ->post($url);
+            } catch (\Throwable $e) {
+                Log::warning("Webhook delivery failed for [{$module->module_id}] ({$eventName}): " . $e->getMessage());
+            }
+        }
     }
 
     public function getRecentEvents(int $limit = 50): array

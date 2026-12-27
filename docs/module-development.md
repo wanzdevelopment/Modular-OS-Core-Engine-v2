@@ -130,6 +130,22 @@ const { timestamp, nonce, signature } = signGatewayRequest({
 - `allowed_events`: supports exact match (`DEMO_PING`), trailing wildcard (`DEMO_*`), or `*`.
 - `allowed_scopes`: defaults to `['public']`. Update `allowed_scopes` via `PUT /api/core/admin/modules/{id}` to allow `user` or `admin`.
 
+### Backend-to-Backend Webhooks (`webhook_url` + `subscribed_events`)
+Modules that need to react to events server-side can declare `webhook_url` (SSRF-guarded by `ALLOWED_BACKEND_HOSTS`) and `events.subscribes` (e.g. `["ORDER_*"]`) in `manifest.json`. The Kernel signs every delivery with the module's secret (`X-Module-ID: core-kernel`, `X-Timestamp`, `X-Nonce`, `X-HMAC-Signature`, `X-Event-ID`, `X-Event-Name`). Verify inbound webhooks using `verifyKernelWebhook()` from `@modular-os/bridge/server`:
+
+```js
+import { verifyKernelWebhook } from '@modular-os/bridge/server';
+
+const ok = verifyKernelWebhook({
+  path: '/hooks/events',
+  timestamp: req.headers['x-timestamp'],
+  nonce: req.headers['x-nonce'],
+  signature: req.headers['x-hmac-signature'],
+  body: rawBody,
+  secret: process.env.MODULE_SECRET,
+});
+```
+
 ## 4. Subscribing to Events in Frontend Code
 
 ### Inside `web-component` or `federation`
