@@ -175,7 +175,7 @@ import { publishEvent } from '@modular-os/bridge/server';
 const PORT = Number.parseInt(process.env.PORT || '${parsedPort}', 10);
 const MODULE_ID = process.env.MODULE_ID || '${moduleId}';
 const MODULE_SECRET = process.env.MODULE_SECRET || '';
-const GATEWAY_URL = process.env.GATEWAY_URL || 'http://laravel-core:8000/api';
+const GATEWAY_URL = process.env.GATEWAY_URL || 'http://core-kernel:8000/api';
 const EVENT_NAME = '${eventName}';
 
 function sendJson(res, status, body) {

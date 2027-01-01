@@ -57,11 +57,11 @@ export function HealthTab({ healthStatus, eventLogs, moduleHealth = [], auditLog
               <StatusValue value={healthStatus?.kernel || 'unknown'} ok={healthStatus?.kernel === 'healthy'} />
             </div>
             <div className="mos-kv-row">
-              <span className="mos-kv-key">PHP Runtime</span>
-              <span className="mos-kv-val">{healthStatus?.php_version || '—'}</span>
+              <span className="mos-kv-key">Node.js Runtime</span>
+              <span className="mos-kv-val">{healthStatus?.node_version || '—'}</span>
             </div>
             <div className="mos-kv-row">
-              <span className="mos-kv-key">MySQL</span>
+              <span className="mos-kv-key">{healthStatus?.database_driver ? healthStatus.database_driver.toUpperCase() : 'Database'}</span>
               <StatusValue value={healthStatus?.database || 'checking'} ok={healthStatus?.database === 'connected'} />
             </div>
             <div className="mos-kv-row">

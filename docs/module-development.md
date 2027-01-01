@@ -44,9 +44,9 @@ my-billing-api:
     PORT: 4102
     MODULE_ID: my-billing
     MODULE_SECRET: ${MY_BILLING_SECRET:?Set MY_BILLING_SECRET in .env}
-    GATEWAY_URL: http://laravel-core:8000/api
+    GATEWAY_URL: http://core-kernel:8000/api
   depends_on:
-    - laravel-core
+    - core-kernel
   networks:
     - modular-net
 ```
@@ -88,7 +88,7 @@ Real example from [modules/starter-emitter/manifest.json](../modules/starter-emi
 | `name` | Yes | Human-readable display name |
 | `frontend_type` | No | `iframe` (default), `web-component`, `federation` |
 | `remote_entry_url` | Yes | Local path (`/modules/...`) or origin listed in `ALLOWED_MODULE_ORIGINS` (blocks `javascript:` and traversal) |
-| `backend_url` | No | Internal HTTP/HTTPS URL for dynamic proxy `/api/modules/<id>/*`. Checked by SSRF guard (`ALLOWED_BACKEND_HOSTS`, blocks `localhost`, `mysql`, `redis-broker`, `laravel-core`, `realtime-gateway`, `nginx-proxy`, and private/metadata IPs) |
+| `backend_url` | No | Internal HTTP/HTTPS URL for dynamic proxy `/api/modules/<id>/*`. Checked by SSRF guard (`ALLOWED_BACKEND_HOSTS`, blocks `localhost`, `mysql`, `mariadb`, `postgres`, `redis-broker`, `core-kernel`, `realtime-gateway`, `nginx-proxy`, `caddy`, and private/metadata IPs) |
 | `health_url` | No | Endpoint probed by Control Plane (`GET /api/core/admin/modules/health`) to measure availability and latency; must return `2xx` |
 | `requires_auth` | No | `true` = hidden from guests in `/api/bootstrap`, gated on static bundle (`auth_request`), gated on BFF proxy (`proxy.mjs`), and enforces JWT in Gatekeeper |
 | `events.emits` | No | Mapped to `allowed_events` whitelist. Omitted = unrestricted non-reserved; `[]` = deny all publishes |
@@ -101,7 +101,7 @@ Never place `MODULE_SECRET` in frontend code. Publish from your backend using `p
 import { publishEvent } from '@modular-os/bridge/server';
 
 const result = await publishEvent({
-  gatewayUrl: process.env.GATEWAY_URL || 'http://laravel-core:8000/api',
+  gatewayUrl: process.env.GATEWAY_URL || 'http://core-kernel:8000/api',
   moduleId: process.env.MODULE_ID,
   moduleSecret: process.env.MODULE_SECRET,
   event: 'MY_BILLING_INVOICE_PAID',

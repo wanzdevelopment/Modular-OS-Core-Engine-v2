@@ -1,0 +1,33 @@
+{
+  "name": "@modular-os/kernel",
+  "version": "2.1.0",
+  "description": "Modular-OS v2 Node.js/TypeScript Microkernel (Fastify + Knex + ioredis)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "cli": "node dist/cli.js",
+    "test": "node --import tsx --test test/kernel.test.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/cors": "^11.0.1",
+    "@fastify/rate-limit": "^10.2.2",
+    "bcryptjs": "^3.0.2",
+    "fastify": "^5.3.3",
+    "ioredis": "^6.2.0",
+    "knex": "^3.1.0",
+    "mysql2": "^3.14.1",
+    "pg": "^8.16.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^26.6.5",
+    "@types/pg": "^8.15.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
+  }
+}

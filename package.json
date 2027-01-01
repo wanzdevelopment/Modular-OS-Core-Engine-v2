@@ -1,20 +1,23 @@
 {
   "name": "modular-os-monorepo",
-  "version": "2.0.0",
-  "description": "Modular-OS v2: Plug-and-Play Microkernel & Micro-Frontend Website Engine",
+  "version": "2.1.0",
+  "description": "Modular-OS v2: Plug-and-Play Node.js/TypeScript Microkernel & Micro-Frontend Website Engine",
   "private": true,
   "type": "module",
   "workspaces": [
+    "core/kernel",
     "core/frontend-shell",
     "core/realtime-gateway",
     "packages/*",
     "modules/starter-emitter/frontend"
   ],
   "scripts": {
+    "build:kernel": "npm run build --workspace=@modular-os/kernel",
     "build:sdk": "npm run build --workspace=@modular-os/bridge",
     "build:shell": "npm run build --workspace=@modular-os/frontend-shell",
     "build:modules": "node scripts/build-modules.mjs",
-    "build:all": "npm run build:sdk && npm run build:shell && npm run build:modules",
+    "build:all": "npm run build:kernel && npm run build:sdk && npm run build:shell && npm run build:modules",
+    "dev:kernel": "npm run dev --workspace=@modular-os/kernel",
     "dev:sdk": "npm run dev --workspace=@modular-os/bridge",
     "dev:shell": "npm run dev --workspace=@modular-os/frontend-shell",
     "dev:modules": "npm run dev --workspace=@modules/starter-emitter-frontend",
@@ -24,6 +27,7 @@
     "create:module": "node scripts/create-module.mjs",
     "lint": "eslint .",
     "test": "npm run test --workspace=@modular-os/bridge && npm run test --workspace=@modular-os/realtime-gateway && npm run test --workspace=@modular-os/frontend-shell && node --test scripts/create-module.test.mjs scripts/build-modules.test.mjs",
+    "test:kernel": "npm run test --workspace=@modular-os/kernel",
     "test:e2e": "node scripts/e2e-verify.mjs",
     "test:browser": "node scripts/browser-e2e.mjs"
   },

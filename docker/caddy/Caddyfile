@@ -23,7 +23,7 @@
         }
         uri strip_prefix /api/core
         rewrite * /api{uri}
-        reverse_proxy laravel-core:8000 {
+        reverse_proxy core-kernel:8000 {
             header_up X-Real-IP {remote_host}
         }
     }
@@ -33,7 +33,7 @@
             max_size 256KB
         }
         rewrite * /api{uri}
-        reverse_proxy laravel-core:8000 {
+        reverse_proxy core-kernel:8000 {
             header_up X-Real-IP {remote_host}
         }
     }
@@ -59,7 +59,7 @@
 
     @seo_crawlers path /robots.txt /sitemap.xml
     handle @seo_crawlers {
-        reverse_proxy laravel-core:8000 {
+        reverse_proxy core-kernel:8000 {
             header_up X-Real-IP {remote_host}
         }
     }
@@ -68,7 +68,7 @@
     handle @seo_pages {
         header X-Frame-Options "SAMEORIGIN"
         header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self'; frame-src 'self' http: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
-        reverse_proxy laravel-core:8000 {
+        reverse_proxy core-kernel:8000 {
             header_up X-Real-IP {remote_host}
         }
     }

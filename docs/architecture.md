@@ -6,7 +6,7 @@
 | :--- | :--- | :---: | :--- | :--- |
 | `caddy` *(prod only)* | `caddy:2-alpine` | `80`, `443` | `0.0.0.0:80/443` | Single production edge proxy: auto-TLS (Let's Encrypt), static SPA/modules, `forward_auth`, SSE & API routing (`nginx-proxy` disabled via `dev-only` profile) |
 | `nginx-proxy` | `nginx:alpine` | `80` | `80` *(dev)* / none *(prod)* | Edge gateway, gzip, CSP, rate limits, `auth_request` gate for `/modules/*` |
-| `laravel-core` | PHP 8.4 + Laravel 12 + Octane (RoadRunner) + `phpredis` | `8000` | `127.0.0.1:8000` | Microkernel: Registry, Gatekeeper HMAC, Event Bus, CAMS, RBAC, Site Settings, Audit |
+| `core-kernel` | Node.js 22 + TypeScript + Fastify 5 + Knex 3 (`mysql2` + `pg`) + `ioredis` | `8000` | `127.0.0.1:8000` | Microkernel: Registry, Gatekeeper HMAC, Event Bus, CAMS, Notification Center, RBAC, Site Settings, SEO, Audit |
 | `realtime-gateway` | Node.js 22 (`ioredis`) | `8081` | internal | SSE fan-out (`GET /events/stream`), dynamic BFF proxy (`/api/modules/*`), static gate (`GET /internal/module-access`) |
 | `mysql` / `mariadb` / `postgres` *(choose one)* | MySQL 8.0 / MariaDB 11.4 / PostgreSQL 16 (`pdo_mysql` + `pdo_pgsql`) | `3306` / `3306` / `5432` | `127.0.0.1:3307` / `3308` / `5432` | Stores `users`, `refresh_tokens`, `modules_registry`, `extensions_registry`, `site_settings`, `user_notifications`, `audit_logs` |
 | `redis-broker` | Redis 7 (`--appendonly yes`, `--requirepass`) | `6379` | `127.0.0.1:6379` | Event Bus Pub/Sub, session revocation, SSE tickets, anti-replay nonces, route/access cache |
@@ -16,7 +16,7 @@
 
 ### Anti-Mesh Event Bus
 - Modules **never** make direct HTTP calls to other modules.
-- Event publication flow: Module Frontend → Module BFF (`/api/modules/<id>/*`) → `POST http://laravel-core:8000/api/event-bus/publish` (HMAC + Timestamp + Nonce) → Redis Pub/Sub (`modular_os_events`) → `realtime-gateway` filters by `scope` → SSE to browsers.
+- Event publication flow: Module Frontend → Module BFF (`/api/modules/<id>/*`) → `POST http://core-kernel:8000/api/event-bus/publish` (HMAC + Timestamp + Nonce) → Redis Streams/Pub/Sub (`modular_os_events`) → `realtime-gateway` filters by `scope` → SSE to browsers.
 
 ### Zero-Trust & Fail-Closed
 - Unauthenticated visitors **cannot** see `requires_auth = true` modules, internal entry URLs, or telemetry.
@@ -50,7 +50,7 @@ In [BootstrapContext.jsx](../core/frontend-shell/src/core/BootstrapContext.jsx):
 | `/admin`, `/admin/hub`, `/admin/registry` | Standalone `AdminAccessGate` login form (non-`super_admin` users see `403`) | Full Control Plane & Portal Hub |
 
 ### Server-Side SEO Shell
-Edge proxies route `/`, `/m/{moduleId}`, `/robots.txt`, and `/sitemap.xml` through stateless `SeoController` routes in `laravel-core` (mounted read-only with `./core/frontend-shell/dist` at `/var/www/html/public/shell`):
+Edge proxies route `/`, `/m/{moduleId}`, `/robots.txt`, and `/sitemap.xml` through stateless SEO routes in `core-kernel` (mounted read-only with `./core/frontend-shell/dist` at `/app/public/shell`):
 - Injects escaped `<title>`, `<meta name="description">`, `<meta name="robots">`, Open Graph, `twitter:card`, canonical link, and `<noscript>` fallback while returning HTTP `200`.
 - Active public pages emit `index, follow`; maintenance, missing default home, private, inactive, and unknown routes emit `noindex, nofollow` without leaking module names.
 - `/robots.txt` disallows `/admin`, `/api/`, and `/modules/` (or `Disallow: /` during `maintenance_mode`). `/sitemap.xml` lists only active `requires_auth = false` modules and `/` when a public default home exists.

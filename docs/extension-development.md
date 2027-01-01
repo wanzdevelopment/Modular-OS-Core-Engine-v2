@@ -6,7 +6,7 @@
 | :--- | :--- | :--- |
 | Purpose | Independent business feature (Blog, CRM, Dashboard...) | Extends core kernel or Host Shell capabilities (Auth, Notifications, global banners...) |
 | Location | `modules/<id>/` | `core/extensions/<id>/` (Kernel) or ESM/iframe URL (Runtime UI) |
-| Backend lifecycle | Separate container/BFF, HMAC-signed via Gatekeeper | Auto-loaded directly into Laravel Kernel by `ExtensionServiceProvider` |
+| Backend lifecycle | Separate container/BFF, HMAC-signed via Gatekeeper | Registered directly inside Node.js/TypeScript Kernel (`core/kernel/src/extensions/`) |
 | Toggle behavior | `modules_registry.is_active` | `extensions_registry.is_active` (live-enforced via `ext.active:<id>` middleware) |
 | Communication | Anti-Mesh via Event Bus | Direct access to Kernel services / Host Shell `ExtensionSlot` |
 
@@ -49,7 +49,7 @@ Example (see [cams/extension.json](../core/extensions/cams/extension.json)):
 ```
 
 ### `ExtensionServiceProvider` Behavior
-1. Dynamically registers a PSR-4 autoloader for `<extDir>/src/` (using `"namespace"` from `extension.json` if specified, otherwise `Extensions\<StudlyDirName>\`) — **zero `composer.json` edits required**.
+1. Registers the extension routes in `core/kernel/src/app.ts` (under `/api/extensions/<id>`), guarded by `checkExtensionActive('<id>')`.
 2. Calls `ExtensionRegistry::firstOrCreate(['identifier' => $identifier], ['name' => $name, 'is_active' => true])`.
 3. Loads `database/migrations/` if present.
 4. For `routes/api.php`: mounts under `$manifest['routes_prefix'] ?? "api/extensions/{$identifier}"` with **`['api', "ext.active:{$identifier}"]`** middleware. Disabling the extension in Control Plane blocks its API immediately without restarting containers.
@@ -77,7 +77,7 @@ Built-in extensions (`cams`, `notification-center`) are mapped in `SLOT_REGISTRY
 
 ```bash
 npm run build:shell
-docker compose up -d --build laravel-core
+docker compose up -d --build core-kernel
 ```
 
 ---

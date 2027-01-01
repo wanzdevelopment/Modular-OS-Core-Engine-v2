@@ -11,7 +11,7 @@ Welcome to the technical wiki for **Modular-OS Core Engine v2**. Every guide bel
 | [Extension Development](extension-development.md) | Core / UI Developers | Modules vs Extensions, Core Kernel Extensions (`core/extensions/`), Runtime UI Extension Slots, runnable examples |
 | [CAMS Integration Guide](cams-integration.md) | Fullstack Developers | HttpOnly cookies + rotating refresh, BFF integration (`x-modular-user-*`), `web-component`/`federation` vs sandboxed `iframe`, CustomEvents |
 | [Security & API Reference](security-and-api.md) | Security, Integrators | Defense-in-depth matrix, HMAC-SHA256 signing spec, SSE tickets, full REST API & error codes |
-| [Operations & Production Deployment](operations-and-deployment.md) | DevOps, Admins | `.env` reference, Caddy HTTPS deployment, Artisan CLI (`cams:create-admin`, `modules:sync-redis`), verification & troubleshooting |
+| [Operations & Production Deployment](operations-and-deployment.md) | DevOps, Admins | `.env` reference, Caddy HTTPS deployment, Kernel CLI (`cams:create-admin`, `modules:sync-redis`), verification & troubleshooting |
 
 ## Quick Overview
 
@@ -27,7 +27,7 @@ Nginx Gateway (:80 — gzip, CSP, rate limits, fail-closed auth_request for /mod
   ├── /modules/<id>/*         → Static bundles from dist/modules/<id> (0-config, fail-closed auth_request)
   ├── /api/core/events/stream → realtime-gateway (:8081, SSE single-use tickets via Redis GETDEL)
   ├── /api/modules/<id>/*     → Dynamic BFF Proxy (Redis module:backend:<id>, enforces requires_auth)
-  └── /api/core/*             → Laravel 12 Octane Microkernel (:8000, PHP 8.4, RoadRunner, phpredis)
+  └── /api/core/*             → Node.js 22 / TypeScript Fastify Microkernel (:8000, Knex, ioredis)
 ```
 
 ## Mandatory v2 Conventions

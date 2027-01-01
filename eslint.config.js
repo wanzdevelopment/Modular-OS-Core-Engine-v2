@@ -7,7 +7,6 @@ export default [
       '**/node_modules/**',
       '**/dist/**',
       '**/vendor/**',
-      'core/kernel/**',
     ],
   },
   {

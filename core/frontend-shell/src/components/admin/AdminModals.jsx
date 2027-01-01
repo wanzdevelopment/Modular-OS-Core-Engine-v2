@@ -273,7 +273,7 @@ export function CredentialsModal({
   const snippet = `import { publishEvent } from '@modular-os/bridge/server';
 
 await publishEvent({
-  gatewayUrl: process.env.GATEWAY_URL || 'http://laravel-core:8000/api',
+  gatewayUrl: process.env.GATEWAY_URL || 'http://core-kernel:8000/api',
   moduleId: '${module.module_id}',
   moduleSecret: process.env.MODULE_SECRET,
   event: 'EXAMPLE_EVENT',

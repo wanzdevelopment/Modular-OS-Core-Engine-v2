@@ -60,7 +60,7 @@ async function run() {
   assert.equal(guestHealth.status, 200, 'Public health endpoint must return 200');
   const guestHealthJson = await guestHealth.json();
   assert.equal(guestHealthJson.status, 'ok', 'Public health status must be ok');
-  assert.equal('checks' in guestHealthJson, false, 'Public health must not expose checks/php_version');
+  assert.equal('checks' in guestHealthJson, false, 'Public health must not expose checks/node_version');
 
   // 1b. Server-side SEO endpoints (robots.txt, sitemap.xml, meta-injected shell)
   const robotsRes = await fetch(`${BASE_URL}/robots.txt`);

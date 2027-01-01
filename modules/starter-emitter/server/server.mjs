@@ -4,7 +4,7 @@ import { publishEvent } from '@modular-os/bridge/server';
 const PORT = Number.parseInt(process.env.PORT || '4101', 10);
 const MODULE_ID = process.env.MODULE_ID || 'starter-emitter';
 const MODULE_SECRET = process.env.MODULE_SECRET || '';
-const GATEWAY_URL = process.env.GATEWAY_URL || 'http://laravel-core:8000/api';
+const GATEWAY_URL = process.env.GATEWAY_URL || 'http://core-kernel:8000/api';
 const MAX_BODY_BYTES = 16 * 1024;
 
 function readJsonBody(req) {

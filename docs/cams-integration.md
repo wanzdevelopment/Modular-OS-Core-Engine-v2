@@ -75,7 +75,7 @@ const authHeader = req.headers.authorization || '';
 const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
 
 await publishEvent({
-  gatewayUrl: process.env.GATEWAY_URL || 'http://laravel-core:8000/api',
+  gatewayUrl: process.env.GATEWAY_URL || 'http://core-kernel:8000/api',
   moduleId: process.env.MODULE_ID,
   moduleSecret: process.env.MODULE_SECRET,
   event: 'PRIVATE_ORDER_CREATED',

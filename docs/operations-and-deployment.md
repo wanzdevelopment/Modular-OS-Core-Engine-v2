@@ -43,7 +43,7 @@ docker compose -f docker-compose.yml -f docker-compose.<db>.yml -f docker-compos
 
 ## 2b. Choosing a Database Engine (MySQL / MariaDB / PostgreSQL)
 
-Base `docker-compose.yml` does **not** enable any database by default. All three engines are equal choices, and the kernel image includes both `pdo_mysql` and `pdo_pgsql`. Select one engine by setting `COMPOSE_FILE` in `.env` (with `COMPOSE_PATH_SEPARATOR=:`) or passing `-f` explicitly:
+Base `docker-compose.yml` does **not** enable any database by default. All three engines are equal choices, and the Node.js 22 kernel image uses Knex (`mysql2` + `pg`). Select one engine by setting `COMPOSE_FILE` in `.env` (with `COMPOSE_PATH_SEPARATOR=:`) or passing `-f` explicitly:
 
 | Engine | Image | Host Bind (dev) | `.env` `COMPOSE_FILE` |
 | :--- | :--- | :--- | :--- |
@@ -56,35 +56,38 @@ Example with PostgreSQL + Caddy auto-TLS:
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml up -d --build
 ```
 
-*(Each database uses its own Docker volume: `mysql-data`, `mariadb-data`, `postgres-data`. After switching database engines on an existing install, run `php artisan migrate --force`, create your admin account, and run `php artisan modules:sync-redis`.)*
+*(Each database uses its own Docker volume: `mysql-data`, `mariadb-data`, `postgres-data`. After switching database engines on an existing install, run `node dist/cli.js migrate`, create your admin account, and run `node dist/cli.js modules:sync-redis`.)*
 
 ```bash
-# 4. Migrate, create the initial super_admin (hidden password prompt), and sync Redis
-docker compose exec laravel-core php artisan migrate --force
-docker compose exec laravel-core php artisan cams:create-admin admin@your-domain.com
-docker compose exec laravel-core php artisan modules:sync-redis
+# 4. Migrate, create the initial super_admin, and sync Redis
+docker compose exec core-kernel node dist/cli.js migrate
+docker compose exec core-kernel node dist/cli.js cams:create-admin admin@your-domain.com --password="StrongPassword!"
+docker compose exec core-kernel node dist/cli.js modules:sync-redis
 ```
 
 > After deploying, visit `https://your-domain.com/admin` to sign in, import modules, and click **Set Home**. When no module is assigned as Default Home, `/` automatically shows the maintenance screen (with no Sign In button).
 
-## 3. Operational Artisan CLI
+## 3. Operational Kernel CLI
 
 | Command | Purpose |
 | :--- | :--- |
-| `php artisan modular:health` | Quick Microkernel CLI check |
-| `php artisan cams:create-admin {email} {--name=Super Admin} {--password=} {--reset}` | Creates or resets a `super_admin` account (omit `--password` in production to enter it via hidden prompt); `--reset` revokes all existing sessions |
-| `php artisan modules:sync-redis` | Rebuilds all `module:backend:*` and `module:access:*` keys in Redis from MySQL |
+| `node dist/cli.js modular:health` | Quick Microkernel CLI check |
+| `node dist/cli.js migrate` / `migrate:fresh` | Run idempotent cross-DB schema migrations |
+| `node dist/cli.js seed` | Seed starter modules, core extensions, and optional bootstrap admin |
+| `node dist/cli.js cams:create-admin <email> --password=<pw> [--name="Super Admin"] [--reset]` | Creates or resets a `super_admin` account; `--reset` revokes all existing sessions |
+| `node dist/cli.js modules:sync-redis` | Rebuilds all `module:backend:*` and `module:access:*` keys in Redis from the DB registry |
 
 ## 4. Verification Commands
 
 ```bash
-# Frontend / JS / Staging / Scaffold
+# Frontend / Kernel / JS / Staging / Scaffold
+npm audit --audit-level=high
 npm run lint
 npm run build:all
 npm test
 
-# Backend security audit & PHPUnit 11
-docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && composer audit --locked && vendor/bin/phpunit --testdox"
+# Kernel integration suite (against MySQL, MariaDB, or PostgreSQL + Redis)
+npm run test:kernel
 
 # Live API E2E (BFF -> Gatekeeper -> Redis -> SSE ticket -> Auth gate -> Revocation)
 npm run test:e2e
@@ -99,7 +102,7 @@ npm run test:browser
 
 | Symptom | Cause & Fix |
 | :--- | :--- |
-| `GET /modules/<id>/index.html` returns **`403`** | Module is unregistered, inactive, or missing `module:access:<id>` in Redis. Run `docker compose exec laravel-core php artisan modules:sync-redis` and verify status in Control Plane. |
+| `GET /modules/<id>/index.html` returns **`403`** | Module is unregistered, inactive, or missing `module:access:<id>` in Redis. Run `docker compose exec core-kernel node dist/cli.js modules:sync-redis` and verify status in Control Plane. |
 | `GET /modules/<id>/index.html` returns **`404`** when authenticated | Bundle not staged. Run `npm run build:modules` and confirm `dist/modules/<id>/index.html` exists. |
 | `POST /api/modules/<id>/*` returns **`404` (`MODULE_BACKEND_NOT_FOUND`)** | Module has no active `backend_url` synced to Redis → run `modules:sync-redis`. |
 | `POST /api/modules/<id>/*` returns **`403` (`CSRF_CHECK_FAILED`)** | Cookie-authenticated mutation missing `X-Requested-With: XMLHttpRequest` (or mismatched `Origin`). |

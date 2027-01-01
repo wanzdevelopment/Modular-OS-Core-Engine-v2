@@ -14,7 +14,7 @@ services:
       - ./core/frontend-shell/dist:/usr/share/nginx/html/shell:ro
       - ./dist/modules:/usr/share/nginx/html/modules:ro
     depends_on:
-      - laravel-core
+      - core-kernel
       - realtime-gateway
     networks:
       - modular-net
@@ -36,35 +36,35 @@ services:
     networks:
       - modular-net
 
-  laravel-core:
+  core-kernel:
     build:
       context: .
-      dockerfile: docker/laravel/Dockerfile
-    container_name: modular-laravel-core
+      dockerfile: docker/kernel/Dockerfile
+    container_name: modular-core-kernel
     restart: unless-stopped
     environment:
+      PORT: 8000
       APP_NAME: "Modular-OS Kernel"
       APP_ENV: ${APP_ENV:-production}
       APP_DEBUG: ${APP_DEBUG:-false}
       APP_KEY: ${APP_KEY:?Set APP_KEY in .env}
       APP_URL: ${APP_URL:-http://localhost}
+      SHELL_INDEX_PATH: /app/public/shell/index.html
       DB_DATABASE: ${DB_DATABASE:-${MYSQL_DATABASE:-modular_os_db}}
       DB_USERNAME: ${DB_USERNAME:-${MYSQL_USER:-modular_user}}
       DB_PASSWORD: ${DB_PASSWORD:-${MYSQL_PASSWORD:?Set DB_PASSWORD or MYSQL_PASSWORD in .env}}
-      REDIS_CLIENT: phpredis
       REDIS_HOST: redis-broker
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
       REDIS_PORT: 6379
       REDIS_PREFIX: ""
-      CACHE_STORE: redis
-      SESSION_DRIVER: redis
-      QUEUE_CONNECTION: redis
-      LOG_CHANNEL: stderr
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-900}
       REFRESH_TTL_SECONDS: ${REFRESH_TTL_SECONDS:-604800}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       JWT_ISSUER: ${JWT_ISSUER:-modular-os-kernel}
+      SSE_TICKET_TTL_SECONDS: ${SSE_TICKET_TTL_SECONDS:-30}
+      GATEKEEPER_TIMESTAMP_SKEW: ${GATEKEEPER_TIMESTAMP_SKEW:-60}
+      GATEKEEPER_NONCE_TTL: ${GATEKEEPER_NONCE_TTL:-180}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost}
       ALLOWED_MODULE_ORIGINS: ${ALLOWED_MODULE_ORIGINS:-}
       ALLOWED_BACKEND_HOSTS: ${ALLOWED_BACKEND_HOSTS:-*-api}
@@ -73,7 +73,7 @@ services:
       CAMS_SUPERADMIN_PASSWORD: ${CAMS_SUPERADMIN_PASSWORD:-}
       STARTER_EMITTER_SECRET: ${STARTER_EMITTER_SECRET:-}
     volumes:
-      - ./core/frontend-shell/dist:/var/www/html/public/shell:ro
+      - ./core/frontend-shell/dist:/app/public/shell:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -111,9 +111,9 @@ services:
       PORT: 4101
       MODULE_ID: starter-emitter
       MODULE_SECRET: ${STARTER_EMITTER_SECRET:?Set STARTER_EMITTER_SECRET in .env}
-      GATEWAY_URL: http://laravel-core:8000/api
+      GATEWAY_URL: http://core-kernel:8000/api
     depends_on:
-      - laravel-core
+      - core-kernel
     networks:
       - modular-net
 

@@ -19,7 +19,7 @@ services:
     networks:
       - modular-net
 
-  laravel-core:
+  core-kernel:
     environment:
       DB_CONNECTION: pgsql
       DB_HOST: postgres

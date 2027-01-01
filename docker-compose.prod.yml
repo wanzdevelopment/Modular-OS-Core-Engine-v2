@@ -15,7 +15,7 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
-      - laravel-core
+      - core-kernel
       - realtime-gateway
     networks:
       - modular-net
@@ -24,7 +24,7 @@ services:
     profiles:
       - dev-only
 
-  laravel-core:
+  core-kernel:
     environment:
       APP_ENV: production
       APP_DEBUG: "false"

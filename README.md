@@ -11,7 +11,7 @@ Nginx Gateway (:80) — gzip, CSP, edge rate limits, zero hardcoded module route
   ├── /modules/<id>/*         → Generic static bundles for satellite modules
   ├── /api/core/events/stream → Node.js Realtime Gateway (:8081, zero deps, single-use SSE tickets, live revocation)
   ├── /api/modules/<id>/*     → Dynamic BFF Proxy (resolved from Redis module:backend:<id> via realtime-gateway)
-  └── /api/core/*             → Laravel 12 Octane Microkernel (:8000, RoadRunner, phpredis, Registry, CAMS, Gatekeeper)
+  └── /api/core/*             → Node.js 22 / TypeScript Fastify Microkernel (:8000, Knex, ioredis, Registry, CAMS, Gatekeeper)
 ```
 
 ---
@@ -24,7 +24,7 @@ Full index at [**docs/README.md**](docs/README.md):
 - [Extension Development](docs/extension-development.md) — Core Kernel Extensions & Runtime UI Extension Slots
 - [CAMS Integration Guide](docs/cams-integration.md) — HttpOnly cookies, CSRF, BFF headers (`x-modular-user-*`), `web-component`/`federation` vs sandboxed `iframe`
 - [Security & API Reference](docs/security-and-api.md) — Gatekeeper HMAC, SSE tickets, REST API & error codes
-- [Operations & Production Deployment](docs/operations-and-deployment.md) — Caddy HTTPS, Artisan CLI, verification & troubleshooting
+- [Operations & Production Deployment](docs/operations-and-deployment.md) — Caddy HTTPS, Kernel CLI, verification & troubleshooting
 
 ---
 
@@ -74,8 +74,8 @@ docker compose up -d --build   # uses COMPOSE_FILE selected in .env
 
 ### 3. Migrate & Seed Kernel Database
 ```bash
-docker compose exec laravel-core php artisan migrate --force
-docker compose exec laravel-core php artisan db:seed --force
+docker compose exec core-kernel node dist/cli.js migrate
+docker compose exec core-kernel node dist/cli.js seed
 ```
 
 Open:
@@ -91,10 +91,9 @@ Open:
 
 ```text
 core/
-├── kernel/              # Laravel 12 Octane microkernel (phpredis, Registry, Gatekeeper, RBAC, Site Settings, Audit)
-├── extensions/          # Core extensions (cams, notification-center with per-user MySQL persistence)
+├── kernel/              # Node.js 22 / TypeScript Fastify microkernel (Knex, ioredis, Registry, CAMS, Gatekeeper, SEO)
 ├── realtime-gateway/    # Node.js SSE gateway (ioredis) + dynamic Redis-backed module BFF proxy
-└── frontend-shell/      # React 18 Host Shell, dynamic ExtensionSlot, public nav & Control Plane UI
+└── frontend-shell/      # React 18 Host Shell, dynamic ExtensionSlot & Control Plane UI
 packages/
 └── core-bridge-sdk/     # @modular-os/bridge (browser ticketed SSE client + ./server HMAC publisher)
 modules/
@@ -104,7 +103,7 @@ scripts/
 ├── create-module.mjs    # Zero-dep module scaffolding CLI (static or --with-bff)
 └── e2e-verify.mjs       # Live end-to-end verification (BFF proxy, health, RBAC, notifications, SSE tickets, revocation)
 docker/
-├── laravel/Dockerfile   # Lean PHP 8.4 + phpredis + RoadRunner non-root image
+└── kernel/Dockerfile    # Lean multi-stage Node.js 22 Alpine non-root image
 └── nginx/nginx.conf     # Generic reverse proxy (gzip, CSP, rate limits, zero hardcoded module routes)
 ```
 
@@ -123,7 +122,7 @@ docker/
    import { publishEvent } from '@modular-os/bridge/server';
 
    await publishEvent({
-     gatewayUrl: process.env.GATEWAY_URL || 'http://laravel-core:8000/api',
+     gatewayUrl: process.env.GATEWAY_URL || 'http://core-kernel:8000/api',
      moduleId: 'my-module',
      moduleSecret: process.env.MODULE_SECRET,
      event: 'MY_MODULE_PING',
@@ -137,14 +136,10 @@ docker/
 
 ```bash
 npm run lint       # ESLint across SDK, realtime-gateway, shell, scripts & modules
-npm run build:all  # Compile @modular-os/bridge, Host Shell & starter-emitter frontend
-npm test           # Run Node.js unit tests (bridge SDK, realtime-gateway + proxy, moduleUrl, create-module CLI)
+npm run build:all  # Compile @modular-os/kernel, @modular-os/bridge, Host Shell & starter-emitter
+npm test           # Run Node.js unit tests (bridge SDK, realtime-gateway + proxy, moduleUrl, CLI)
+npm run test:kernel # Run kernel integration suite against MySQL / MariaDB / PostgreSQL + Redis
 npm run test:e2e   # Run live E2E verification against running stack (requires CAMS_SUPERADMIN_PASSWORD)
-```
-
-Backend audit & PHPUnit suite (inside Docker):
-```bash
-docker compose run --rm --user root laravel-core sh -c "composer install --no-interaction --prefer-dist && composer audit --locked && vendor/bin/phpunit --testdox"
 ```
 
 ---
@@ -156,9 +151,9 @@ Set `SITE_DOMAIN=your-domain.com` in `.env` (DNS `A`/`AAAA` pointing to your ser
 ```bash
 npm run build:all
 docker compose -f docker-compose.yml -f docker-compose.<mysql|mariadb|postgres>.yml -f docker-compose.prod.yml up -d --build
-docker compose exec laravel-core php artisan migrate --force
-docker compose exec laravel-core php artisan cams:create-admin admin@your-domain.com
-docker compose exec laravel-core php artisan modules:sync-redis
+docker compose exec core-kernel node dist/cli.js migrate
+docker compose exec core-kernel node dist/cli.js cams:create-admin admin@your-domain.com --password="StrongPassword!"
+docker compose exec core-kernel node dist/cli.js modules:sync-redis
 ```
 
 ## License
