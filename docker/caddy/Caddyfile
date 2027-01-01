@@ -42,13 +42,13 @@
         request_body {
             max_size 256KB
         }
-        reverse_proxy realtime-gateway:8081 {
+        reverse_proxy module-proxy:8082 {
             header_up X-Real-IP {remote_host}
         }
     }
 
     handle /modules/* {
-        forward_auth realtime-gateway:8081 {
+        forward_auth module-proxy:8082 {
             uri /internal/module-access
             header_up X-Original-URI {uri}
         }

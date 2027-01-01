@@ -16,6 +16,7 @@ services:
     depends_on:
       - core-kernel
       - realtime-gateway
+      - module-proxy
     networks:
       - modular-net
 
@@ -90,6 +91,7 @@ services:
     restart: unless-stopped
     environment:
       PORT: 8081
+      GATEWAY_MODE: sse
       REDIS_HOST: redis-broker
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
@@ -98,6 +100,29 @@ services:
     depends_on:
       redis-broker:
         condition: service_healthy
+    networks:
+      - modular-net
+
+  module-proxy:
+    build:
+      context: .
+      dockerfile: core/realtime-gateway/Dockerfile
+    container_name: modular-module-proxy
+    restart: unless-stopped
+    environment:
+      PORT: 8082
+      GATEWAY_MODE: proxy
+      KERNEL_INTERNAL_URL: http://core-kernel:8000
+      REDIS_HOST: redis-broker
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_ISSUER: ${JWT_ISSUER:-modular-os-kernel}
+    depends_on:
+      redis-broker:
+        condition: service_healthy
+      core-kernel:
+        condition: service_started
     networks:
       - modular-net
 

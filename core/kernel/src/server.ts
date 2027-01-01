@@ -1,6 +1,7 @@
 import { loadConfig } from './config.js';
 import { createDb } from './db/knex.js';
 import { createRedisClient } from './services/redis.js';
+import { syncAllRoutes } from './services/registrySync.js';
 import { buildApp } from './app.js';
 
 const config = loadConfig();
@@ -12,6 +13,12 @@ if (config.jwt.secret.length < 32) {
 
 const db = createDb(config);
 const redis = createRedisClient(config);
+
+redis.on('ready', () => {
+  syncAllRoutes(db, redis)
+    .then((count) => console.log(`[core-kernel] Synced ${count} module route(s) to Redis.`))
+    .catch((err) => console.warn('[core-kernel] Initial/reconnect Redis route sync skipped:', (err as Error).message));
+});
 
 const app = await buildApp({ db, redis, config });
 

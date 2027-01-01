@@ -7,7 +7,13 @@ import { migrateFresh } from '../src/db/migrate.js';
 import { runSeed } from '../src/db/seed.js';
 import { buildApp } from '../src/app.js';
 import { createRedisClient } from '../src/services/redis.js';
-import { hmacSha256Hex, hashPassword, verifyPassword, decryptSecret } from '../src/services/crypto.js';
+import {
+  deriveInternalRoutesToken,
+  hmacSha256Hex,
+  hashPassword,
+  verifyPassword,
+  decryptSecret,
+} from '../src/services/crypto.js';
 import { JwtService } from '../src/services/jwt.js';
 import { STREAM_KEY } from '../src/services/eventBus.js';
 import type { ModuleRow, UserRow } from '../src/types.js';
@@ -455,4 +461,33 @@ test('Admin modules, SSRF guard, inactive-home guard, extensions protection, RBA
   // Clean up test module & operator
   await app.inject({ method: 'DELETE', url: `/api/admin/modules/${modJson.module.id}`, headers: auth });
   await app.inject({ method: 'DELETE', url: `/api/admin/users/${opUser.id}`, headers: auth });
+});
+
+test('internal /internal/routes requires valid token and repopulates deleted Redis keys', async () => {
+  const deniedMissing = await app.inject({ method: 'GET', url: '/internal/routes' });
+  assert.equal(deniedMissing.statusCode, 403);
+
+  const deniedWrong = await app.inject({
+    method: 'GET',
+    url: '/internal/routes',
+    headers: { 'x-internal-token': 'deadbeef' },
+  });
+  assert.equal(deniedWrong.statusCode, 403);
+
+  await redis.del('module:backend:starter-emitter', 'module:access:starter-emitter');
+  assert.equal(await redis.get('module:backend:starter-emitter'), null);
+
+  const ok = await app.inject({
+    method: 'GET',
+    url: '/internal/routes',
+    headers: { 'x-internal-token': deriveInternalRoutesToken(config.jwt.secret) },
+  });
+  assert.equal(ok.statusCode, 200);
+  const body = ok.json();
+  assert.equal(body.success, true);
+  assert.equal(body.backend['starter-emitter'].url, 'http://starter-emitter-api:4101');
+  assert.equal(body.access['starter-emitter'].active, true);
+
+  const restored = await redis.get('module:backend:starter-emitter');
+  assert.ok(restored && restored.includes('starter-emitter-api:4101'));
 });

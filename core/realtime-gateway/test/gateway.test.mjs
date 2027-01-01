@@ -4,7 +4,14 @@ import http from 'node:http';
 import { createHmac } from 'node:crypto';
 import { createCommandAdapter } from '../src/redis.mjs';
 import { canReceiveEvent, isTokenRevoked, parseCookie, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from '../src/auth.mjs';
-import { checkModuleAssetAccess, parseModuleAssetId, parseModuleProxyPath, proxyModuleRequest } from '../src/proxy.mjs';
+import {
+  checkModuleAssetAccess,
+  createRouteResolver,
+  deriveInternalRoutesToken,
+  parseModuleAssetId,
+  parseModuleProxyPath,
+  proxyModuleRequest,
+} from '../src/proxy.mjs';
 import { formatSseEvent, replayMissedEvents } from '../src/stream.mjs';
 
 const SECRET = 'test_realtime_gateway_jwt_secret_key_32bytes';
@@ -409,4 +416,110 @@ test('replayMissedEvents filters stream entries by scope and formats SSE id fram
     await replayMissedEvents({ redisCmd: mockRedis, lastEventId: 'invalid-id', client: { user: {} }, writeSafe: () => true }),
     0
   );
+});
+
+test('createRouteResolver recovers from Redis miss/error via Kernel /internal/routes with cooldown throttling', async () => {
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, path: req.url }));
+  });
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = upstream.address().port;
+
+  let kernelCalls = 0;
+  let lastToken = '';
+  const mockKernel = http.createServer((req, res) => {
+    if (req.url === '/internal/routes') {
+      kernelCalls++;
+      lastToken = String(req.headers['x-internal-token'] || '');
+      if (lastToken !== deriveInternalRoutesToken(SECRET)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ success: false }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        success: true,
+        backend: {
+          'pub-mod': { url: `http://127.0.0.1:${upstreamPort}`, requires_auth: false },
+        },
+        access: {
+          'pub-mod': { active: true, requires_auth: false },
+        },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => mockKernel.listen(0, '127.0.0.1', resolve));
+  const kernelUrl = `http://127.0.0.1:${mockKernel.address().port}`;
+
+  let redisMode = 'empty';
+  const mockRedis = {
+    async send() {
+      if (redisMode === 'error') throw new Error('ECONNREFUSED');
+      return null;
+    },
+  };
+
+  const resolver = createRouteResolver({ redisCmd: mockRedis, kernelUrl, jwtSecret: SECRET, cooldownMs: 5000 });
+  const proxyServer = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url, 'http://localhost');
+    if (urlObj.pathname === '/internal/module-access') {
+      await checkModuleAssetAccess(req, res, { redisCmd: mockRedis, jwtSecret: SECRET, routeResolver: resolver });
+      return;
+    }
+    const parsed = parseModuleProxyPath(urlObj.pathname);
+    await proxyModuleRequest(req, res, {
+      redisCmd: mockRedis,
+      moduleId: parsed.moduleId,
+      targetPath: parsed.targetPath,
+      jwtSecret: SECRET,
+      routeResolver: resolver,
+    });
+  });
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxyServer.address().port;
+
+  try {
+    // Redis empty (simulated FLUSHALL/restart) -> pulls from Kernel once and succeeds
+    const r1 = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/pub-mod/health`);
+    assert.equal(r1.status, 200);
+    assert.deepEqual(await r1.json(), { ok: true, path: '/health' });
+    assert.equal(kernelCalls, 1);
+    assert.equal(lastToken, deriveInternalRoutesToken(SECRET));
+
+    // Static access gate reuses pulled fallback map without re-hitting Kernel
+    const a1 = await fetch(`http://127.0.0.1:${proxyPort}/internal/module-access`, {
+      headers: { 'X-Original-URI': '/modules/pub-mod/index.html' },
+    });
+    assert.equal(a1.status, 200);
+    assert.equal(kernelCalls, 1);
+
+    // Unknown module is throttled within cooldownMs -> returns 404 without extra Kernel call
+    const u1 = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/missing-mod/health`);
+    assert.equal(u1.status, 404);
+    assert.equal(kernelCalls, 1);
+
+    // Redis error still serves public module via pulled Kernel fallback
+    redisMode = 'error';
+    const r2 = await fetch(`http://127.0.0.1:${proxyPort}/api/modules/pub-mod/ping`);
+    assert.equal(r2.status, 200);
+    assert.deepEqual(await r2.json(), { ok: true, path: '/ping' });
+
+    // Both Redis and Kernel unreachable -> fails closed with 503
+    const deadResolver = createRouteResolver({
+      redisCmd: mockRedis,
+      kernelUrl: 'http://127.0.0.1:1',
+      jwtSecret: SECRET,
+      fetchTimeoutMs: 500,
+    });
+    const deadResult = await deadResolver.getBackend('pub-mod');
+    assert.deepEqual(deadResult, { ok: false, unavailable: true });
+  } finally {
+    proxyServer.close();
+    mockKernel.close();
+    upstream.close();
+  }
 });

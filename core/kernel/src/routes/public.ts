@@ -5,6 +5,8 @@ import type { Redis } from 'ioredis';
 import type { KernelConfig } from '../config.js';
 import { toBool } from '../db/knex.js';
 import { pingRedis } from '../services/redis.js';
+import { deriveInternalRoutesToken, safeEqualHex } from '../services/crypto.js';
+import { syncAllRoutes } from '../services/registrySync.js';
 import { getSiteConfig } from '../services/siteSettings.js';
 import type { JwtService } from '../services/jwt.js';
 import type { AuthedRequest } from '../middleware/auth.js';
@@ -134,6 +136,42 @@ export function registerPublicRoutes(
       extensions,
       site,
     };
+  });
+
+  // Internal-only route table endpoint (not proxied by Nginx/Caddy) for module-proxy recovery.
+  app.get('/internal/routes', async (req, reply) => {
+    const provided = String(req.headers['x-internal-token'] || '');
+    const expected = deriveInternalRoutesToken(config.jwt.secret);
+    if (!config.jwt.secret || !safeEqualHex(provided, expected)) {
+      return reply.code(403).send({ success: false, error_code: 'FORBIDDEN' });
+    }
+
+    const rows = await db<ModuleRow>('modules_registry').select(
+      'module_id',
+      'backend_url',
+      'is_active',
+      'requires_auth'
+    );
+
+    const backend: Record<string, { url: string; requires_auth: boolean }> = {};
+    const access: Record<string, { active: boolean; requires_auth: boolean }> = {};
+
+    for (const row of rows) {
+      const isActive = toBool(row.is_active);
+      const requiresAuth = toBool(row.requires_auth);
+      access[row.module_id] = { active: isActive, requires_auth: requiresAuth };
+      if (isActive && row.backend_url) {
+        backend[row.module_id] = {
+          url: row.backend_url.replace(/\/+$/, ''),
+          requires_auth: requiresAuth,
+        };
+      }
+    }
+
+    // Best-effort repopulation so subsequent Redis reads hit cache directly.
+    await syncAllRoutes(db, redis).catch(() => {});
+
+    return { success: true, backend, access };
   });
 
   app.post(

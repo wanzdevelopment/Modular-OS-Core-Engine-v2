@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { isTokenRevoked, parseCookie, verifyJwt } from './auth.mjs';
@@ -36,11 +37,151 @@ export function parseModuleAssetId(rawUri) {
   return match ? match[1] : null;
 }
 
+export function deriveInternalRoutesToken(jwtSecret) {
+  return createHash('sha256').update(`${jwtSecret}:internal-routes`).digest('hex');
+}
+
+function parseBackendEntry(rawValue) {
+  if (!rawValue || typeof rawValue !== 'string') return null;
+  if (rawValue.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawValue);
+      if (parsed && typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url)) {
+        return { url: parsed.url.replace(/\/+$/, ''), requiresAuth: Boolean(parsed.requires_auth) };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  if (/^https?:\/\//i.test(rawValue)) {
+    return { url: rawValue.replace(/\/+$/, ''), requiresAuth: false };
+  }
+  return null;
+}
+
+function parseAccessEntry(rawValue) {
+  if (typeof rawValue !== 'string' || !rawValue.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(rawValue);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return { active: Boolean(parsed.active), requiresAuth: Boolean(parsed.requires_auth) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Redis-first route resolver with throttled pull-through fallback to the Kernel internal route table.
+ */
+export function createRouteResolver({
+  redisCmd,
+  kernelUrl = '',
+  jwtSecret = '',
+  cooldownMs = 2000,
+  fetchTimeoutMs = 2000,
+}) {
+  const normalizedKernelUrl = String(kernelUrl || '').replace(/\/+$/, '');
+  const backendMap = new Map();
+  const accessMap = new Map();
+  let inFlight = null;
+  let lastPullAt = 0;
+  let lastPullOk = false;
+
+  async function pullFromKernel() {
+    if (!normalizedKernelUrl || !jwtSecret) return false;
+    if (inFlight) return inFlight;
+    if (lastPullAt > 0 && Date.now() - lastPullAt < cooldownMs) return lastPullOk;
+
+    inFlight = (async () => {
+      lastPullAt = Date.now();
+      try {
+        const res = await fetch(`${normalizedKernelUrl}/internal/routes`, {
+          method: 'GET',
+          headers: { 'X-Internal-Token': deriveInternalRoutesToken(jwtSecret) },
+          signal: AbortSignal.timeout(fetchTimeoutMs),
+        });
+        if (!res.ok) {
+          lastPullOk = false;
+          return false;
+        }
+        const data = await res.json();
+        if (!data || !data.success) {
+          lastPullOk = false;
+          return false;
+        }
+
+        backendMap.clear();
+        if (data.backend && typeof data.backend === 'object') {
+          for (const [id, entry] of Object.entries(data.backend)) {
+            if (entry && typeof entry.url === 'string' && /^https?:\/\//i.test(entry.url)) {
+              backendMap.set(id, {
+                url: entry.url.replace(/\/+$/, ''),
+                requiresAuth: Boolean(entry.requires_auth),
+              });
+            }
+          }
+        }
+
+        accessMap.clear();
+        if (data.access && typeof data.access === 'object') {
+          for (const [id, entry] of Object.entries(data.access)) {
+            if (entry && typeof entry === 'object') {
+              accessMap.set(id, {
+                active: Boolean(entry.active),
+                requiresAuth: Boolean(entry.requires_auth),
+              });
+            }
+          }
+        }
+
+        lastPullOk = true;
+        return true;
+      } catch (err) {
+        console.warn('[realtime-gateway] Kernel route fallback failed:', err.message);
+        lastPullOk = false;
+        return false;
+      } finally {
+        inFlight = null;
+      }
+    })();
+
+    return inFlight;
+  }
+
+  async function resolveKey(prefix, moduleId, parser, fallbackMap) {
+    let redisError = false;
+    try {
+      const raw = await redisCmd.send(['GET', `${prefix}${moduleId}`]);
+      if (raw !== null && raw !== undefined) {
+        return { ok: true, value: parser(raw) };
+      }
+    } catch (err) {
+      redisError = true;
+      console.warn(`[realtime-gateway] Redis lookup failed for ${prefix}${moduleId}:`, err.message);
+    }
+
+    const pulled = await pullFromKernel();
+    if (pulled) {
+      return { ok: true, value: fallbackMap.get(moduleId) ?? null };
+    }
+    if (redisError || normalizedKernelUrl) {
+      return { ok: false, unavailable: true };
+    }
+    return { ok: true, value: null };
+  }
+
+  return {
+    getBackend: (moduleId) => resolveKey(BACKEND_REDIS_PREFIX, moduleId, parseBackendEntry, backendMap),
+    getAccess: (moduleId) => resolveKey(ACCESS_REDIS_PREFIX, moduleId, parseAccessEntry, accessMap),
+  };
+}
+
 // shortcut: sandboxed iframes have opaque origin and omit SameSite cookies; requires_auth static bundles work for web-component/federation or direct loads, while iframe auth stays on BFF /api/modules/<id>/*
 export async function checkModuleAssetAccess(
   req,
   res,
-  { redisCmd, jwtSecret = '', jwtIssuer = 'modular-os-kernel' }
+  { redisCmd, jwtSecret = '', jwtIssuer = 'modular-os-kernel', routeResolver = null, kernelUrl = '' }
 ) {
   const moduleId = parseModuleAssetId(req.headers['x-original-uri'] || req.headers['x-forwarded-uri']);
   if (!moduleId) {
@@ -49,23 +190,27 @@ export async function checkModuleAssetAccess(
     return;
   }
 
-  let rawEntry;
-  try {
-    rawEntry = await redisCmd.send(['GET', `${ACCESS_REDIS_PREFIX}${moduleId}`]);
-  } catch (err) {
-    console.error('[realtime-gateway] Module access lookup failed:', err.message);
-    res.writeHead(503);
-    res.end();
-    return;
-  }
-
   let entry = null;
-  if (typeof rawEntry === 'string' && rawEntry.startsWith('{')) {
-    try {
-      entry = JSON.parse(rawEntry);
-    } catch {
-      entry = null;
+  const resolver = routeResolver || (kernelUrl ? createRouteResolver({ redisCmd, kernelUrl, jwtSecret }) : null);
+  if (resolver) {
+    const resolved = await resolver.getAccess(moduleId);
+    if (!resolved.ok) {
+      res.writeHead(503);
+      res.end();
+      return;
     }
+    entry = resolved.value;
+  } else {
+    let rawEntry;
+    try {
+      rawEntry = await redisCmd.send(['GET', `${ACCESS_REDIS_PREFIX}${moduleId}`]);
+    } catch (err) {
+      console.error('[realtime-gateway] Module access lookup failed:', err.message);
+      res.writeHead(503);
+      res.end();
+      return;
+    }
+    entry = parseAccessEntry(rawEntry);
   }
 
   if (!entry || !entry.active) {
@@ -74,7 +219,7 @@ export async function checkModuleAssetAccess(
     return;
   }
 
-  if (!entry.requires_auth) {
+  if (!entry.requiresAuth) {
     res.writeHead(200);
     res.end();
     return;
@@ -133,43 +278,45 @@ function filterHeaders(rawHeaders, stripIdentity = false) {
   return out;
 }
 
-function parseRouteEntry(rawValue) {
-  if (!rawValue || typeof rawValue !== 'string') return null;
-  if (rawValue.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(rawValue);
-      if (parsed && typeof parsed.url === 'string' && /^https?:\/\//i.test(parsed.url)) {
-        return { url: parsed.url, requiresAuth: Boolean(parsed.requires_auth) };
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-  if (/^https?:\/\//i.test(rawValue)) {
-    return { url: rawValue, requiresAuth: false };
-  }
-  return null;
-}
-
 /**
- * Forward /api/modules/<moduleId>/* dynamically using the route entry synced into Redis by the Kernel.
+ * Forward /api/modules/<moduleId>/* dynamically using Redis routes with optional Kernel fallback.
  */
 export async function proxyModuleRequest(
   req,
   res,
-  { redisCmd, moduleId, targetPath, search = '', jwtSecret = '', jwtIssuer = 'modular-os-kernel', timeoutMs = 15000 }
+  {
+    redisCmd,
+    moduleId,
+    targetPath,
+    search = '',
+    jwtSecret = '',
+    jwtIssuer = 'modular-os-kernel',
+    timeoutMs = 15000,
+    routeResolver = null,
+    kernelUrl = '',
+  }
 ) {
-  let rawEntry;
-  try {
-    rawEntry = await redisCmd.send(['GET', `${BACKEND_REDIS_PREFIX}${moduleId}`]);
-  } catch (err) {
-    console.error('[realtime-gateway] Backend route lookup failed:', err.message);
-    sendJson(res, 503, { success: false, error_code: 'ROUTE_REGISTRY_UNAVAILABLE' });
-    return;
+  let route = null;
+  const resolver = routeResolver || (kernelUrl ? createRouteResolver({ redisCmd, kernelUrl, jwtSecret }) : null);
+  if (resolver) {
+    const resolved = await resolver.getBackend(moduleId);
+    if (!resolved.ok) {
+      sendJson(res, 503, { success: false, error_code: 'ROUTE_REGISTRY_UNAVAILABLE' });
+      return;
+    }
+    route = resolved.value;
+  } else {
+    let rawEntry;
+    try {
+      rawEntry = await redisCmd.send(['GET', `${BACKEND_REDIS_PREFIX}${moduleId}`]);
+    } catch (err) {
+      console.error('[realtime-gateway] Backend route lookup failed:', err.message);
+      sendJson(res, 503, { success: false, error_code: 'ROUTE_REGISTRY_UNAVAILABLE' });
+      return;
+    }
+    route = parseBackendEntry(rawEntry);
   }
 
-  const route = parseRouteEntry(rawEntry);
   if (!route) {
     sendJson(res, 404, {
       success: false,

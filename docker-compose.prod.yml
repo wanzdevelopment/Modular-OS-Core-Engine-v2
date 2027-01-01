@@ -17,6 +17,7 @@ services:
     depends_on:
       - core-kernel
       - realtime-gateway
+      - module-proxy
     networks:
       - modular-net
 

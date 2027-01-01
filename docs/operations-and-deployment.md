@@ -8,7 +8,7 @@ Copy from [.env.example](../.env.example) before running. **Never commit `.env`.
 | :--- | :--- | :--- |
 | `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DB_ROOT_PASSWORD`, `REDIS_PASSWORD` | *(required)* | Strong random passwords (`DB_ROOT_PASSWORD` for MySQL/MariaDB; legacy `MYSQL_*` names still work as fallbacks) |
 | `APP_KEY` | *(required)* | `base64:...` format |
-| `JWT_SECRET` | *(required)* | Minimum **32 characters** (`realtime-gateway` exits immediately if shorter) |
+| `JWT_SECRET` | *(required)* | Minimum **32 characters** (`core-kernel`, `realtime-gateway` and `module-proxy` exit immediately if shorter) |
 | `JWT_TTL_SECONDS` / `REFRESH_TTL_SECONDS` | `900` / `604800` | Access token (15m) and refresh token (7d) lifetimes |
 | `COOKIE_SECURE` | *(auto)* | Leave blank for local HTTP; `docker-compose.prod.yml` forces `"true"` |
 | `GATEKEEPER_TIMESTAMP_SKEW` / `GATEKEEPER_NONCE_TTL` | `60` / `180` | Anti-replay windows (seconds) |

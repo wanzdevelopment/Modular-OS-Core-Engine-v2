@@ -7,8 +7,9 @@
 | `caddy` *(prod only)* | `caddy:2-alpine` | `80`, `443` | `0.0.0.0:80/443` | Single production edge proxy: auto-TLS (Let's Encrypt), static SPA/modules, `forward_auth`, SSE & API routing (`nginx-proxy` disabled via `dev-only` profile) |
 | `nginx-proxy` | `nginx:alpine` | `80` | `80` *(dev)* / none *(prod)* | Edge gateway, gzip, CSP, rate limits, `auth_request` gate for `/modules/*` |
 | `core-kernel` | Node.js 22 + TypeScript + Fastify 5 + Knex 3 (`mysql2` + `pg`) + `ioredis` | `8000` | `127.0.0.1:8000` | Microkernel: Registry, Gatekeeper HMAC, Event Bus, CAMS, Notification Center, RBAC, Site Settings, SEO, Audit |
-| `realtime-gateway` | Node.js 22 (`ioredis`) | `8081` | internal | SSE fan-out (`GET /events/stream`), dynamic BFF proxy (`/api/modules/*`), static gate (`GET /internal/module-access`) |
-| `mysql` / `mariadb` / `postgres` *(choose one)* | MySQL 8.0 / MariaDB 11.4 / PostgreSQL 16 (`pdo_mysql` + `pdo_pgsql`) | `3306` / `3306` / `5432` | `127.0.0.1:3307` / `3308` / `5432` | Stores `users`, `refresh_tokens`, `modules_registry`, `extensions_registry`, `site_settings`, `user_notifications`, `audit_logs` |
+| `realtime-gateway` | Node.js 22 (`ioredis`, `GATEWAY_MODE=sse`) | `8081` | internal | Dedicated SSE fan-out (`GET /events/stream`) isolated from BFF proxy traffic |
+| `module-proxy` | Node.js 22 (`ioredis`, `GATEWAY_MODE=proxy`) | `8082` | internal | Isolated dynamic BFF proxy (`/api/modules/*`) & static gate (`GET /internal/module-access`) with Kernel route fallback |
+| `mysql` / `mariadb` / `postgres` *(choose one)* | MySQL 8.0 / MariaDB 11.4 / PostgreSQL 16 (Knex: `mysql2` + `pg`) | `3306` / `3306` / `5432` | `127.0.0.1:3307` / `3308` / `5432` | Stores `users`, `refresh_tokens`, `modules_registry`, `extensions_registry`, `site_settings`, `user_notifications`, `audit_logs` |
 | `redis-broker` | Redis 7 (`--appendonly yes`, `--requirepass`) | `6379` | `127.0.0.1:6379` | Event Bus Pub/Sub, session revocation, SSE tickets, anti-replay nonces, route/access cache |
 | `<module>-api` | Any (sample: Node.js 22 zero-dep) | per module | internal | Backend-For-Frontend holding `MODULE_SECRET` and signing HMAC event publications |
 
@@ -59,15 +60,15 @@ Edge proxies route `/`, `/m/{moduleId}`, `/robots.txt`, and `/sitemap.xml` throu
 
 | Prefix / Channel | Type | Contents | Writer / Reader |
 | :--- | :--- | :--- | :--- |
-| `module:backend:<module_id>` | String (JSON) | `{ "url": "http://...", "requires_auth": bool }` | Writer: `ModuleRegistry::syncBackendRoute` · Reader: `realtime-gateway/src/proxy.mjs` |
-| `module:access:<module_id>` | String (JSON) | `{ "active": bool, "requires_auth": bool }` | Writer: `ModuleRegistry::syncBackendRoute` · Reader: `realtime-gateway` (`/internal/module-access`) |
-| `sse:ticket:<hex>` | String (JSON, TTL `30s`) | User claims + `jti` + `iat_ms` | Writer: `EventBusController::issueSseTicket` · Reader (atomic `GETDEL`): `realtime-gateway` |
-| `cams:revoked:<jti>` | String (`"1"`, remaining JWT TTL) | Logged-out JWT `jti` entries | Writer: `JwtTokenService::revoke` · Reader: Kernel & `realtime-gateway` |
-| `cams:revoked_before:<user_id>` | String (epoch ms, TTL ≥ access TTL) | Instant user-level revocation cutoff (password change, demote, ban, refresh token reuse) | Writer: `JwtTokenService::revokeAllForUser` · Reader: Kernel & `realtime-gateway` |
-| `gatekeeper:nonce:<module_id>:<nonce>` | Cache (`"1"`, TTL `180s`) | Anti-replay M2M HMAC nonce store | `GatekeeperMiddleware` (`Cache::add` after signature check) |
-| `modular_os_events_stream` | Redis Stream (`MAXLEN ~ 1000`) | Durable event history supporting SSE `Last-Event-ID` replay | Writer: `EventBusService` · Reader: `realtime-gateway` (`XRANGE`) |
-| `modular_os_events` | Pub/Sub channel | Live fan-out JSON `{ id, stream_id, event, source_module, scope, target_user_id, payload, timestamp }` | Writer: `EventBusService` · Reader: `realtime-gateway` |
-| `modular_os_auth_revocations` | Pub/Sub channel | `{ jti, exp }` or `{ user_id, revoked_before }` to immediately disconnect open SSE streams | Writer: `JwtTokenService` · Reader: `realtime-gateway` |
+| `module:backend:<module_id>` | String (JSON) | `{ "url": "http://...", "requires_auth": bool }` | Writer: `registrySync.ts` (auto-resynced on Redis `ready` + `GET /internal/routes` fallback) · Reader: `module-proxy` (`proxy.mjs`) |
+| `module:access:<module_id>` | String (JSON) | `{ "active": bool, "requires_auth": bool }` | Writer: `registrySync.ts` (auto-resynced on Redis `ready` + `GET /internal/routes` fallback) · Reader: `module-proxy` (`/internal/module-access`) |
+| `sse:ticket:<hex>` | String (JSON, TTL `30s`) | User claims + `jti` + `iat_ms` | Writer: `routes/public.ts` (`POST /api/events/ticket`) · Reader (atomic `GETDEL`): `realtime-gateway` |
+| `cams:revoked:<jti>` | String (`"1"`, remaining JWT TTL) | Logged-out JWT `jti` entries | Writer: `services/jwt.ts` · Reader: Kernel, `realtime-gateway` & `module-proxy` |
+| `cams:revoked_before:<user_id>` | String (epoch ms, TTL ≥ access TTL) | Instant user-level revocation cutoff (password change, demote, ban, refresh token reuse) | Writer: `services/jwt.ts` · Reader: Kernel, `realtime-gateway` & `module-proxy` |
+| `gatekeeper:nonce:<module_id>:<nonce>` | String (`"1"`, TTL `180s`) | Anti-replay M2M HMAC nonce store | `middleware/gatekeeper.ts` (atomic `SET ... EX ... NX` after signature check) |
+| `modular_os_events_stream` | Redis Stream (`MAXLEN ~ 1000`) | Durable event history supporting SSE `Last-Event-ID` replay | Writer: `services/eventBus.ts` · Reader: `realtime-gateway` (`XRANGE`) |
+| `modular_os_events` | Pub/Sub channel | Live fan-out JSON `{ id, stream_id, event, source_module, scope, target_user_id, payload, timestamp }` | Writer: `services/eventBus.ts` · Reader: `realtime-gateway` |
+| `modular_os_auth_revocations` | Pub/Sub channel | `{ jti, exp }` or `{ user_id, revoked_before }` to immediately disconnect open SSE streams | Writer: `services/jwt.ts` · Reader: `realtime-gateway` |
 
 ## 5. Related Documentation
 

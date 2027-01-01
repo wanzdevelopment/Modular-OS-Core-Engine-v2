@@ -1,10 +1,19 @@
 import http from 'node:http';
 import { createRedisClients } from './redis.mjs';
 import { canReceiveEvent, isTokenRevoked, revokeClientsByJti, revokeClientsByUserId, verifyJwt } from './auth.mjs';
-import { checkModuleAssetAccess, parseModuleProxyPath, proxyModuleRequest } from './proxy.mjs';
+import {
+  checkModuleAssetAccess,
+  createRouteResolver,
+  parseModuleProxyPath,
+  proxyModuleRequest,
+} from './proxy.mjs';
 import { DEFAULT_STREAM_KEY, formatSseEvent, replayMissedEvents } from './stream.mjs';
 
 const PORT = Number.parseInt(process.env.PORT || '8081', 10);
+const GATEWAY_MODE = (process.env.GATEWAY_MODE || 'all').trim().toLowerCase();
+const ENABLE_SSE = GATEWAY_MODE !== 'proxy';
+const ENABLE_PROXY = GATEWAY_MODE !== 'sse';
+const KERNEL_INTERNAL_URL = (process.env.KERNEL_INTERNAL_URL || 'http://core-kernel:8000').replace(/\/+$/, '');
 const REDIS_HOST = process.env.REDIS_HOST || 'redis-broker';
 const REDIS_PORT = Number.parseInt(process.env.REDIS_PORT || '6379', 10);
 const REDIS_PASSWORD = process.env.REDIS_PASSWORD || '';
@@ -26,9 +35,21 @@ const { redisCmd, cmdClient, subClient } = createRedisClients({
   host: REDIS_HOST,
   port: REDIS_PORT,
   password: REDIS_PASSWORD,
+  subscribe: ENABLE_SSE,
 });
 
+const routeResolver = ENABLE_PROXY
+  ? createRouteResolver({ redisCmd, kernelUrl: KERNEL_INTERNAL_URL, jwtSecret: JWT_SECRET })
+  : null;
+
 let redisConnected = false;
+
+cmdClient.on('ready', () => {
+  if (!ENABLE_SSE) redisConnected = true;
+});
+cmdClient.on('close', () => {
+  if (!ENABLE_SSE) redisConnected = false;
+});
 
 function writeSafe(client, chunk) {
   if (client.res.writableEnded || client.res.destroyed) {
@@ -74,29 +95,31 @@ function handleRevocation(rawMessage) {
   }
 }
 
-subClient.on('ready', () => {
-  redisConnected = true;
-  subClient.subscribe(REDIS_CHANNEL, REVOCATION_CHANNEL).then(
-    () => console.log(`[realtime-gateway] Subscribed to "${REDIS_CHANNEL}", "${REVOCATION_CHANNEL}" at ${REDIS_HOST}:${REDIS_PORT}`),
-    (err) => console.error('[realtime-gateway] Subscribe failed:', err.message)
-  );
-});
+if (subClient) {
+  subClient.on('ready', () => {
+    redisConnected = true;
+    subClient.subscribe(REDIS_CHANNEL, REVOCATION_CHANNEL).then(
+      () => console.log(`[realtime-gateway] Subscribed to "${REDIS_CHANNEL}", "${REVOCATION_CHANNEL}" at ${REDIS_HOST}:${REDIS_PORT}`),
+      (err) => console.error('[realtime-gateway] Subscribe failed:', err.message)
+    );
+  });
 
-subClient.on('message', (channel, message) => {
-  if (channel === REVOCATION_CHANNEL) {
-    handleRevocation(message);
-  } else if (channel === REDIS_CHANNEL) {
-    broadcast(message);
-  }
-});
+  subClient.on('message', (channel, message) => {
+    if (channel === REVOCATION_CHANNEL) {
+      handleRevocation(message);
+    } else if (channel === REDIS_CHANNEL) {
+      broadcast(message);
+    }
+  });
 
-subClient.on('close', () => {
-  redisConnected = false;
-});
+  subClient.on('close', () => {
+    redisConnected = false;
+  });
 
-subClient.on('end', () => {
-  redisConnected = false;
-});
+  subClient.on('end', () => {
+    redisConnected = false;
+  });
+}
 
 async function authenticateStreamRequest(req, urlObj) {
   const ticket = urlObj.searchParams.get('ticket');
@@ -144,16 +167,21 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && urlObj.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ status: 'ok', redisConnected, clients: clients.size, maxClients: MAX_CLIENTS }));
+    res.end(JSON.stringify({ status: 'ok', mode: GATEWAY_MODE, redisConnected, clients: clients.size, maxClients: MAX_CLIENTS }));
     return;
   }
 
-  if (req.method === 'GET' && urlObj.pathname === '/internal/module-access') {
-    await checkModuleAssetAccess(req, res, { redisCmd, jwtSecret: JWT_SECRET, jwtIssuer: JWT_ISSUER });
+  if (ENABLE_PROXY && req.method === 'GET' && urlObj.pathname === '/internal/module-access') {
+    await checkModuleAssetAccess(req, res, {
+      redisCmd,
+      jwtSecret: JWT_SECRET,
+      jwtIssuer: JWT_ISSUER,
+      routeResolver,
+    });
     return;
   }
 
-  if (req.method === 'GET' && (urlObj.pathname === '/events/stream' || urlObj.pathname === '/api/core/events/stream')) {
+  if (ENABLE_SSE && req.method === 'GET' && (urlObj.pathname === '/events/stream' || urlObj.pathname === '/api/core/events/stream')) {
     if (clients.size >= MAX_CLIENTS) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, error_code: 'TOO_MANY_CONNECTIONS' }));
@@ -224,7 +252,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (urlObj.pathname.startsWith('/api/modules/')) {
+  if (ENABLE_PROXY && urlObj.pathname.startsWith('/api/modules/')) {
     const route = parseModuleProxyPath(urlObj.pathname);
     if (!route) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -238,6 +266,7 @@ const server = http.createServer(async (req, res) => {
       search: urlObj.search,
       jwtSecret: JWT_SECRET,
       jwtIssuer: JWT_ISSUER,
+      routeResolver,
     });
     return;
   }
@@ -256,7 +285,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[realtime-gateway] Listening on :${PORT}`);
+  console.log(`[realtime-gateway] Listening on :${PORT} (mode=${GATEWAY_MODE})`);
 });
 
 function shutdown() {
@@ -264,7 +293,7 @@ function shutdown() {
     if (!client.res.writableEnded && !client.res.destroyed) client.res.end();
   }
   clients.clear();
-  subClient.disconnect();
+  if (subClient) subClient.disconnect();
   cmdClient.disconnect();
   server.close(() => process.exit(0));
 }

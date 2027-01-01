@@ -9,10 +9,22 @@ Browser (:80)
 Nginx Gateway (:80) — gzip, CSP, edge rate limits, zero hardcoded module routes
   ├── /                       → React 18 Host Shell (Bootstrap, Public Nav, Maintenance Gate, Extension Slots)
   ├── /modules/<id>/*         → Generic static bundles for satellite modules
-  ├── /api/core/events/stream → Node.js Realtime Gateway (:8081, zero deps, single-use SSE tickets, live revocation)
-  ├── /api/modules/<id>/*     → Dynamic BFF Proxy (resolved from Redis module:backend:<id> via realtime-gateway)
+  ├── /api/core/events/stream → realtime-gateway (:8081, SSE only, ioredis, single-use tickets, live revocation)
+  ├── /api/modules/<id>/*     → module-proxy (:8082, isolated BFF proxy + static gate, Redis + Kernel fallback)
   └── /api/core/*             → Node.js 22 / TypeScript Fastify Microkernel (:8000, Knex, ioredis, Registry, CAMS, Gatekeeper)
 ```
+
+---
+
+## Interface Preview
+
+| Control Plane — Modules | Control Plane — Health & Logs |
+| :---: | :---: |
+| ![Control Plane Modules](docs/screenshots/control-plane-modules.png) | ![Control Plane Health & Logs](docs/screenshots/control-plane-health.png) |
+
+| Portal Hub |
+| :---: |
+| ![Portal Hub](docs/screenshots/portal-hub.png) |
 
 ---
 
@@ -32,7 +44,7 @@ Full index at [**docs/README.md**](docs/README.md):
 
 1. **True Plug-and-Play Modules & Extensions**
    - Scaffold new modules in one command with `npm run create:module -- <id> [--with-bff]` and upsert directly via `manifest.json` (`POST /api/core/admin/modules/import-manifest`).
-   - Adding a module with a backend requires **zero Nginx edits**: saving `backend_url` in the Registry mirrors `module:backend:<id>` into Redis, and `realtime-gateway` proxies `/api/modules/<id>/*` dynamically with SSRF host allowlisting (`ALLOWED_BACKEND_HOSTS`).
+   - Adding a module with a backend requires **zero Nginx edits**: saving `backend_url` in the Registry mirrors `module:backend:<id>` into Redis, and the isolated `module-proxy` service (`:8082`) proxies `/api/modules/<id>/*` dynamically with SSRF host allowlisting (`ALLOWED_BACKEND_HOSTS`) and automatic pull-through fallback to `GET /internal/routes` on the Kernel if Redis misses or restarts.
    - Core extensions (`cams`, `notification-center`) are enforced live via `ext.active`, `GET /api/core/bootstrap`, and `<ExtensionSlot />`. Protected core extension `cams` cannot be disabled or deleted.
 2. **Anti-Mesh Event Bus & Real-Time Revocation**
    - Modules never call each other's APIs directly. M2M events enter `POST /api/core/event-bus/publish`, fan out via Redis Pub/Sub, and stream from `core/realtime-gateway` backed by `ioredis` (`MAX_CLIENTS` guarded).
@@ -40,12 +52,12 @@ Full index at [**docs/README.md**](docs/README.md):
 3. **Zero-Trust Security & ACLs**
    - **Browser ↔ Core:** Short-lived HS256 access JWTs (15 min) and hashed rotating refresh tokens (7 days) stored strictly in `HttpOnly` cookies (`SameSite=Lax` / `SameSite=Strict`, CSRF `X-Requested-With`/`Origin` checks, reuse detection revoking the full token family + user sessions). No JWTs are stored in `localStorage`. SSE uses **single-use tickets** (`POST /api/core/events/ticket`, TTL 30s, consumed with Redis `GETDEL`).
    - **Module BFF ↔ Core:** `GatekeeperMiddleware` enforces `X-Module-ID`, fresh `X-Timestamp`, unique `X-Nonce` (cached post-signature), and canonical `HMAC-SHA256(METHOD\nPATH\nTIMESTAMP\nNONCE\nBODY)`. `EventBusController` blocks reserved core prefixes (`MODULE_`, `EXTENSION_`, `USER_`, `CORE_`, `SYSTEM_`) and enforces per-module `allowed_events` and `allowed_scopes`.
-   - **Host Hardening:** MySQL (`3307`), Redis (`6379`), and Kernel (`8000`) bind to `127.0.0.1` only. Nginx enforces CSP, `nosniff`, and login/API rate limiting.
+   - **Host Hardening:** Databases (MySQL `3307` / MariaDB `3308` / PostgreSQL `5432`), Redis (`6379`), and Kernel (`8000`) bind to `127.0.0.1` only. Nginx enforces CSP, `nosniff`, and login/API rate limiting.
 4. **Website Engine & Control Plane**
    - **Users & RBAC:** `/api/core/admin/users` CRUD (`user`, `admin`, `super_admin`; `active`, `inactive`, `banned`) with self-lockout and last-super-admin guards.
    - **Site Settings:** Brand name, tagline, maintenance mode gate (admins retain access), and public top navigation builder served via `GET /api/core/bootstrap`.
-   - **Observability:** On-demand module health probing (`GET /api/core/admin/modules/health` with latency measurement), Redis Event Bus log, and persistent MySQL `audit_logs`.
-   - **Per-User Notifications:** MySQL-backed `user_notifications` with targeted/broadcast send, unread counts, IDOR-guarded `/{id}/read`, and `read-all`.
+   - **Observability:** On-demand module health probing (`GET /api/core/admin/modules/health` with latency measurement), Redis Event Bus log, and persistent SQL `audit_logs`.
+   - **Per-User Notifications:** SQL-backed `user_notifications` with targeted/broadcast send, unread counts, IDOR-guarded `/{id}/read`, and `read-all`.
 
 ---
 
@@ -92,7 +104,7 @@ Open:
 ```text
 core/
 ├── kernel/              # Node.js 22 / TypeScript Fastify microkernel (Knex, ioredis, Registry, CAMS, Gatekeeper, SEO)
-├── realtime-gateway/    # Node.js SSE gateway (ioredis) + dynamic Redis-backed module BFF proxy
+├── realtime-gateway/    # Shared Node.js gateway image run as realtime-gateway (SSE) & module-proxy (BFF + static gate)
 └── frontend-shell/      # React 18 Host Shell, dynamic ExtensionSlot & Control Plane UI
 packages/
 └── core-bridge-sdk/     # @modular-os/bridge (browser ticketed SSE client + ./server HMAC publisher)

@@ -19,14 +19,11 @@ Welcome to the technical wiki for **Modular-OS Core Engine v2**. Every guide bel
 Internet / Browser
   │
   ▼
-Caddy (:80/:443, production only — auto-TLS, HSTS)
-  │
-  ▼
-Nginx Gateway (:80 — gzip, CSP, rate limits, fail-closed auth_request for /modules/*)
+Edge Proxy: Nginx (:80, dev) OR Caddy (:80/:443, prod auto-TLS + HSTS)
   ├── /                       → React 18 Host Shell (Delegated Home / Maintenance / Control Plane)
-  ├── /modules/<id>/*         → Static bundles from dist/modules/<id> (0-config, fail-closed auth_request)
-  ├── /api/core/events/stream → realtime-gateway (:8081, SSE single-use tickets via Redis GETDEL)
-  ├── /api/modules/<id>/*     → Dynamic BFF Proxy (Redis module:backend:<id>, enforces requires_auth)
+  ├── /modules/<id>/*         → Static bundles from dist/modules/<id> (0-config, auth gate via module-proxy)
+  ├── /api/core/events/stream → realtime-gateway (:8081, SSE only, single-use tickets via Redis GETDEL)
+  ├── /api/modules/<id>/*     → module-proxy (:8082, dynamic BFF proxy, Redis + Kernel fallback)
   └── /api/core/*             → Node.js 22 / TypeScript Fastify Microkernel (:8000, Knex, ioredis)
 ```
 

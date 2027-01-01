@@ -110,6 +110,7 @@ export function loadConfig() {
         'core-kernel',
         'laravel-core',
         'realtime-gateway',
+        'module-proxy',
         'nginx-proxy',
         'caddy',
       ],

@@ -107,7 +107,7 @@ External callers reach Kernel routes under `/api/core` (e.g., `/api/core/bootstr
 | | `DELETE /admin/users/{id}` | Deletes user and revokes all active sessions |
 | Site | `GET /admin/site-settings` · `PUT /admin/site-settings` | Configures `site_name`, `site_tagline`, `maintenance_mode`, `public_nav` |
 | Observability | `GET /admin/event-bus/logs` | Recent Event Bus log entries |
-| | `GET /admin/audit-logs` | Persistent MySQL admin audit trail |
+| | `GET /admin/audit-logs` | Persistent SQL admin audit trail |
 
 ## 5. Common Error Codes
 

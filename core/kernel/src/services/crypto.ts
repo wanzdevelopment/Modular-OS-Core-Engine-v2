@@ -54,6 +54,10 @@ export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+export function deriveInternalRoutesToken(jwtSecret: string): string {
+  return sha256Hex(`${jwtSecret}:internal-routes`);
+}
+
 export function hmacSha256Hex(canonical: string, secret: string): string {
   return createHmac('sha256', secret).update(canonical).digest('hex');
 }

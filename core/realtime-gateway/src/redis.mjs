@@ -23,7 +23,7 @@ export function createCommandAdapter(redisClient) {
 /**
  * Create separate command and subscriber ioredis clients with keepalive and bounded timeouts.
  */
-export function createRedisClients({ host, port, password = '', commandTimeoutMs = 2000 }) {
+export function createRedisClients({ host, port, password = '', commandTimeoutMs = 2000, subscribe = true }) {
   const baseOptions = {
     host,
     port,
@@ -39,18 +39,20 @@ export function createRedisClients({ host, port, password = '', commandTimeoutMs
     enableOfflineQueue: true,
   });
 
-  const subClient = new Redis({
-    ...baseOptions,
-    maxRetriesPerRequest: null,
-  });
-
   cmdClient.on('error', (err) => {
     console.warn('[realtime-gateway] Redis command error:', err.message);
   });
 
-  subClient.on('error', (err) => {
-    console.warn('[realtime-gateway] Redis subscriber error:', err.message);
-  });
+  let subClient = null;
+  if (subscribe) {
+    subClient = new Redis({
+      ...baseOptions,
+      maxRetriesPerRequest: null,
+    });
+    subClient.on('error', (err) => {
+      console.warn('[realtime-gateway] Redis subscriber error:', err.message);
+    });
+  }
 
   return {
     redisCmd: createCommandAdapter(cmdClient),
